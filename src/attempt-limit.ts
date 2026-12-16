@@ -27,3 +27,11 @@ export async function allowAttempt(key: string, limit: number) {
     connection.release();
   }
 }
+
+export async function attemptsUsed(key: string) {
+  const [[row]] = await database().execute<(RowDataPacket & { attempts: number })[]>(
+    'SELECT attempt_count AS attempts FROM attempt_limits WHERE identity_hash = ? AND expires_at > UTC_TIMESTAMP()',
+    [createHash('sha256').update(key).digest()],
+  );
+  return row?.attempts ?? 0;
+}

@@ -37,3 +37,10 @@ export function eligibleSeasonDates(days: readonly AdmissionDay[], confirmedAt: 
       (day.date > today || (day.date === today && (!closingTime || time < closingTime)));
   }).map((day) => day.date).sort();
 }
+
+export function localDate(instant: Date, timeZone: string) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(instant).map(({ type, value }) => [type, value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}

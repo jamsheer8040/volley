@@ -91,9 +91,25 @@ other address and with live Razorpay keys.
 Customers download their PDF from `GET /api/bookings/<token>/tickets`. PDF text
 supports Latin letters only. A name in another script is left off the ticket.
 
+## Gate scanner
+
+Staff sign in at `/scan` with a `SCANNER` or `ADMIN` account. The camera needs
+HTTPS, except on `localhost`. A daily ticket allows one entry in total and a
+season pass allows one per match day. The database enforces both.
+
+The server saves an entry before it answers, so a lost connection never shows
+an approval. "Try this ticket again" repeats the same request, which returns the
+saved approval instead of refusing the ticket. Gate opening and closing times are
+shown on tickets but do not block a scan. Staff decide at the gate.
+
+Manual codes are off until an admin turns them on at `/admin`. Each change is
+recorded in `audit_log`. A staff member is stopped for 15 minutes after 20 wrong
+codes. With simulated payments enabled, the scanner accepts test tickets and can
+pretend that today is a match day.
+
 ## Requests
 
-Send mutations from the origin configured in `APP_ORIGIN`. Non-browser clients must include that exact `Origin` header and preserve the session cookie. Dates use YYYY-MM-DD and gate times use local HH:mm or HH:mm:ss. The match-day endpoint creates dates only. Ticket email, gate redemption and rescheduling are subsequent phases.
+Send mutations from the origin configured in `APP_ORIGIN`. Non-browser clients must include that exact `Origin` header and preserve the session cookie. Dates use YYYY-MM-DD and gate times use local HH:mm or HH:mm:ss. The match-day endpoint creates dates only. Ticket email, the paper outage register and rescheduling are subsequent phases.
 
 Run `npm test`, `npm run typecheck` and `npm run build` to verify the app. Database tests run when `TEST_DATABASE_URL` names a separate database ending in `_test`. Every table in it is dropped on each run. Open http://localhost:3000 for the public booking preview. The event details and prices in the preview are sample data. Running the preview does not require MySQL.
 

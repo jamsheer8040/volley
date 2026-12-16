@@ -7,7 +7,7 @@ type Tournament = { name: string; venue: string; time_zone: string; start_date: 
 type MatchDay = { date: string; gateOpen: string | null; gateClose: string | null; status: 'DRAFT' | 'PUBLISHED' | 'CANCELLED' };
 type SeasonRow = { category: Category; pricePaise: number; salesOpen: number | boolean };
 type DailyRow = SeasonRow & { date: string; capacity: number; printedReserved: number };
-type AdminData = { tournament: Tournament | null; days: MatchDay[]; daily: DailyRow[]; season: SeasonRow[] };
+type AdminData = { tournament: Tournament | null; days: MatchDay[]; daily: DailyRow[]; season: SeasonRow[]; manualCode: boolean };
 type Role = 'ADMIN' | 'SCANNER';
 const staffApi = '/api/staff/session';
 const adminApi = '/api/admin';
@@ -28,12 +28,13 @@ async function request<T>(url: string, method = 'GET', data?: object): Promise<T
 }
 
 async function loadAdmin(): Promise<AdminData> {
-  const [{ tournament }, { days }, { daily, season }] = await Promise.all([
+  const [{ tournament }, { days }, { daily, season }, { manualCode }] = await Promise.all([
     request<{ tournament: Tournament | null }>(adminApi + '/tournament'),
     request<{ days: MatchDay[] }>(adminApi + '/match-days'),
     request<{ daily: DailyRow[]; season: SeasonRow[] }>(adminApi + '/inventory'),
+    request<{ manualCode: boolean }>(adminApi + '/gate'),
   ]);
-  return { tournament, days, daily, season };
+  return { tournament, days, daily, season, manualCode };
 }
 
 type Submit = (event: FormEvent<HTMLFormElement>, action: (form: FormData) => Promise<void>, message?: string) => void;
@@ -143,6 +144,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
         <div><p className="eyebrow">Courtside</p><h1>Tournament admin</h1></div>
         <div className="admin-links">
           <a href="/">Public ticket page ↗</a>
+          <a href="/scan">Gate scanner ↗</a>
           {role && <button type="button" disabled={busy} onClick={() => void run(async () => {
             await request(staffApi, 'DELETE');
             setRole(undefined); setData(undefined); setDate('');
@@ -197,6 +199,14 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
         <>
           <Panel title={data.tournament.name}>
             <p>{data.tournament.venue} · {formatDate(data.tournament.start_date)} – {formatDate(data.tournament.end_date)} · {data.tournament.time_zone}</p>
+          </Panel>
+          <Panel title="Gate scanner">
+            <p>Manual codes are <strong>{data.manualCode ? 'on' : 'off'}</strong>. Turn them on only if QR scanning is failing at the gate. The change applies to every scanner straight away.</p>
+            <button type="button" disabled={busy} onClick={() => void run(async () => {
+              await request(adminApi + '/gate', 'PUT', { manualCode: !data.manualCode });
+              setNotice(`Manual codes are now ${data.manualCode ? 'off' : 'on'}.`);
+              setData(await loadAdmin());
+            })}>Turn manual codes {data.manualCode ? 'off' : 'on'}</button>
           </Panel>
           <Panel title="Match days">
             {data.days.length ? <ul className="admin-days">

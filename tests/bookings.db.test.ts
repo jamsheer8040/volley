@@ -14,6 +14,7 @@ import { simulatePayment, testPaymentsEnabled } from '../src/test-payments.ts';
 import { ticketPdf } from '../src/ticket-pdf.ts';
 import { readTickets } from '../src/tickets.ts';
 import { codeHash, qrHash, ticketCode, ticketQrToken } from '../src/ticket-keys.ts';
+import { gateSummary, scanTicket, setManualCode, type ScanRequest } from '../src/gate.ts';
 import { checkoutPolicy, type GuestCheckout } from '../src/guest-checkout.ts';
 
 // Needs its own database. Every table in it is dropped on each run.
@@ -92,12 +93,15 @@ before(async () => {
     await db.query("INSERT INTO match_days (id, tournament_id, local_date, status) VALUES (?, 1, ?, 'PUBLISHED')", [index + 1, date]);
     await db.query("INSERT INTO match_day_inventory VALUES (?, 'VIP', 15, 5, 50000, TRUE)", [index + 1]);
   }
+  await db.query("INSERT INTO staff (id, email, password_hash, role) VALUES (1, 'a@example.test', 'x', 'ADMIN'), (2, 'b@example.test', 'x', 'SCANNER')");
   await db.query("INSERT INTO season_products VALUES (1, 'VIP', 80000, TRUE)");
 });
 beforeEach(async () => {
   if (!url) return;
-  for (const table of ['tickets', 'payments', 'bookings']) await database().query('DELETE FROM ??', [table]);
+  for (const table of ['admissions', 'scan_attempts', 'audit_log', 'attempt_limits', 'tickets', 'payments', 'bookings']) await database().query('DELETE FROM ??', [table]);
   orders.clear();
+  await database().query('UPDATE tournaments SET manual_code_enabled = FALSE');
+  Object.assign(process.env, { TEST_PAYMENTS_ENABLED: 'true', APP_ORIGIN: 'http://localhost:3000' });
   await database().query('DELETE FROM checkout_holds');
 });
 after(async () => { if (url) await database().end(); });
@@ -290,4 +294,86 @@ test('a simulated payment issues one set of downloadable test tickets', { skip }
   await database().query("UPDATE tickets SET status = 'BLOCKED' WHERE hold_id = ? AND sequence = 1", [hold.id]);
   assert.deepEqual((await readTickets(hold.token))?.tickets.map(({ number }) => number), [hold.reference + '-02']);
   assert.equal(await simulatePayment('A'.repeat(43)), false);
+});
+
+async function issue(request: HoldRequest, details = guest()) {
+  const hold = await reserve(request, details);
+  await simulatePayment(hold.token);
+  return (await readTickets(hold.token))!.tickets;
+}
+const season = (): [HoldRequest, GuestCheckout] => [{ id: randomUUID(), type: 'season', category: 'VIP', date: null, quantity: 1 }, guest({ expectedPricePaise: 80000, expectedDates: dates })];
+const scan = (value: string, over: Partial<ScanRequest> = {}) =>
+  scanTicket({ staffId: 2, method: 'QR', value, requestId: randomUUID(), testDate: dates[0], ...over });
+const admissions = async () => (await database().query<any[]>('SELECT * FROM admissions'))[0];
+
+test('a daily ticket gets one entry, on its own date only', { skip }, async () => {
+  const [ticket, unused] = await issue(daily(2));
+  const early = await scan(ticket.qr, { testDate: '2099-01-01' });
+  assert.deepEqual([early.result, early.nextDate], ['WRONG_DAY', dates[0]]);
+  const first = await scan(ticket.qr);
+  assert.deepEqual([first.result, first.category, first.number], ['ALLOWED', 'VIP', ticket.number]);
+  const second = await scan(ticket.qr);
+  assert.equal(second.result, 'ALREADY_USED');
+  assert.ok(second.admittedAt);
+  assert.equal((await scan(ticket.qr, { testDate: dates[1] })).result, 'ALREADY_USED');
+  assert.equal((await scan(unused.qr, { testDate: dates[1] })).result, 'EXPIRED');
+  assert.equal((await admissions()).length, 1);
+});
+
+test('a season pass gets one entry on each match day', { skip }, async () => {
+  const [pass] = await issue(...season());
+  const results = [];
+  for (const testDate of [dates[0], dates[0], dates[1], dates[1], '2099-01-04']) results.push((await scan(pass.qr, { testDate })).result);
+  assert.deepEqual(results, ['ALLOWED', 'ALREADY_USED', 'ALLOWED', 'ALREADY_USED', 'EXPIRED']);
+});
+
+test('phones scanning the same ticket together admit one person', { skip }, async () => {
+  await setManualCode(1, true);
+  const [ticket] = await issue(daily());
+  const results = await Promise.all(Array.from({ length: 8 }, (_, index) => index % 2
+    ? scan(ticket.code, { method: 'CODE', staffId: 1 }) : scan(ticket.qr)));
+  assert.equal(results.filter(({ result }) => result === 'ALLOWED').length, 1);
+  assert.equal(results.filter(({ result }) => result === 'ALREADY_USED').length, 7);
+  assert.equal((await admissions()).length, 1);
+});
+
+test('repeating a request after a lost reply keeps the same approval', { skip }, async () => {
+  const [ticket] = await issue(daily());
+  const requestId = randomUUID();
+  const results = await Promise.all([scan(ticket.qr, { requestId }), scan(ticket.qr, { requestId })]);
+  assert.deepEqual(results.map(({ result }) => result), ['ALLOWED', 'ALLOWED']);
+  assert.equal((await scan(ticket.qr)).result, 'ALREADY_USED');
+  assert.equal((await admissions()).length, 1);
+});
+
+test('manual codes work only while switched on, and wrong codes are limited', { skip }, async () => {
+  const [ticket] = await issue(daily());
+  const code = (value: string) => scan(value, { method: 'CODE' });
+  assert.equal((await code(ticket.code)).result, 'MANUAL_DISABLED');
+  await setManualCode(1, true);
+  await setManualCode(1, true);
+  const [[{ changes }]] = await database().query<any[]>('SELECT COUNT(*) AS changes FROM audit_log');
+  assert.equal(changes, 1);
+  for (let attempt = 0; attempt < 20; attempt++) assert.equal((await code('222222')).result, 'INVALID');
+  assert.equal((await code(ticket.code)).result, 'TOO_MANY_CODES');
+  assert.equal((await scan(ticket.code.toLowerCase(), { method: 'CODE', staffId: 1 })).result, 'ALLOWED');
+  assert.equal((await scan(ticket.qr)).result, 'ALREADY_USED');
+});
+
+test('blocked, unknown, cancelled-day and test tickets are refused', { skip }, async () => {
+  const [ticket, blocked] = await issue(daily(2));
+  await database().query("UPDATE tickets SET status = 'BLOCKED' WHERE sequence = 2");
+  assert.equal((await scan(blocked.qr)).result, 'BLOCKED');
+  assert.equal((await scan('https://example.com/not-a-ticket')).result, 'INVALID');
+  await database().query("UPDATE match_days SET status = 'CANCELLED' WHERE id = 1");
+  try { assert.equal((await scan(ticket.qr)).result, 'WRONG_DAY'); }
+  finally { await database().query("UPDATE match_days SET status = 'PUBLISHED' WHERE id = 1"); }
+  process.env.APP_ORIGIN = 'https://tickets.example.com';
+  assert.equal((await scan(ticket.qr)).result, 'INVALID');
+  // A live site ignores a pretend date, even for a real ticket.
+  await database().query("UPDATE payments SET method = 'upi'");
+  assert.equal((await scan(ticket.qr)).result, 'WRONG_DAY');
+  assert.equal((await admissions()).length, 0);
+  assert.equal((await gateSummary(2))?.recent.length, 5);
+  assert.ok(!JSON.stringify(await database().query('SELECT * FROM scan_attempts')).includes(ticket.qr));
 });
