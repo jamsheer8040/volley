@@ -1,4 +1,4 @@
-# Courtside Volleyball Ticketing
+# Finser App: Volleyball Ticketing
 
 Backend foundation and public ticket selection preview for the Volleyball Tournament PWA PRD v1.1.
 

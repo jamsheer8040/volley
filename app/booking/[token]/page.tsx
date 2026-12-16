@@ -11,7 +11,7 @@ import { readBooking, type BookingStatus } from '../../../src/bookings.ts';
 
 export const dynamic = 'force-dynamic';
 // The address is the customer's private key to this booking, so keep it out of search and referrers.
-export const metadata: Metadata = { title: 'Your booking | VOLLEY.', robots: { index: false, follow: false }, referrer: 'no-referrer' };
+export const metadata: Metadata = { title: 'Your booking | Finser App', robots: { index: false, follow: false }, referrer: 'no-referrer' };
 
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 const day = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });

@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import AdminPanel from './admin-panel';
 import './admin.css';
 
-export const metadata: Metadata = { title: 'Courtside | Tournament Admin' };
+export const metadata: Metadata = { title: 'Finser App | Tournament Admin' };
 export const dynamic = 'force-dynamic';
 
 export default function AdminPage() {

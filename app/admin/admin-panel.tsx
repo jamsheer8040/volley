@@ -141,7 +141,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
   return (
     <main className="admin-shell">
       <header className="admin-side">
-        <div><p className="eyebrow">Courtside</p><h1>Tournament admin</h1></div>
+        <div><p className="eyebrow">Finser App</p><h1>Tournament admin</h1></div>
         {sections.length > 0 && <nav className="admin-tabs" aria-label="Admin sections">{sections.map((key) =>
           <button key={key} type="button" aria-pressed={tab === key} disabled={busy} onClick={() => show(key)}>{tabs[key]}</button>)}
         </nav>}

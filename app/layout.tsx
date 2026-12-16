@@ -6,7 +6,7 @@ import './ticketing.css';
 const manrope = Manrope({ subsets: ['latin'], weight: ['500', '600', '700', '800'], variable: '--font-manrope' });
 
 export const metadata: Metadata = {
-  title: 'VOLLEY. | Volleyball Championship',
+  title: 'Finser App | Volleyball Championship',
   description: 'Explore daily tickets and season passes for the Volleyball Championship.',
 };
 
