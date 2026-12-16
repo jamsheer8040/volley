@@ -186,7 +186,7 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
           const number = ticketNumber(booking.reference, ticket.sequence), blocked = ticket.status === 'BLOCKED';
           return <li key={ticket.sequence}>
             <div><strong>{number}</strong>{ticket.entries.length
-              ? ticket.entries.map((entry) => <span key={entry.at}>Entered {time(entry.at)} for {formatDate(entry.date)}, by {entry.staff}</span>)
+              ? ticket.entries.map((entry) => <span key={entry.at}>Entered {time(entry.at)}{entry.counts ? ` for ${formatDate(entry.date)}` : ''}, by {entry.staff}{!entry.counts && '. The match day changed, so this ticket can enter again.'}</span>)
               : <span>Not used yet</span>}</div>
             <div><span className={`admin-badge ${blocked ? 'is-bad' : ''}`}>{blocked ? 'Blocked' : 'Valid'}</span>
               {admin && booking.status === 'PAID' && <ReasonForm key={ticket.status} busy={busy} button={blocked ? `Unblock ${number}` : `Block ${number}`} label="Reason"

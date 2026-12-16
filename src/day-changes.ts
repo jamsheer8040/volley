@@ -45,10 +45,21 @@ async function payingNow(connection: PoolConnection, dayId: number): Promise<Res
 }
 
 const locked = async (run: (connection: PoolConnection, tournament: ActiveTournament) => Promise<Result>): Promise<Result> =>
-  await withActiveTournamentLock(run) ?? { status: 409, error: 'There is no active tournament.' };
+  await withActiveTournamentLock(async (connection, tournament) => {
+    const result = await run(connection, tournament);
+    // A refused change must leave nothing behind.
+    if (result.status !== 200) await connection.query('ROLLBACK');
+    return result;
+  }) ?? { status: 409, error: 'There is no active tournament.' };
+
+// Rain stopped play after people entered, so their entries no longer use up the tickets. The history keeps them.
+async function releaseEntries(connection: PoolConnection, dayId: number) {
+  const [result] = await connection.execute<ResultSetHeader>('UPDATE admissions SET entry_scope = NULL WHERE match_day_id = ? AND entry_scope IS NOT NULL', [dayId]);
+  return result.affectedRows;
+}
 
 // The match day keeps its id, so every ticket, pass and entry already linked to it follows to the new date.
-export const moveDay = (staffId: number, from: string, next: NewSchedule, note: string) => locked(async (connection, tournament) => {
+export const moveDay = (staffId: number, from: string, next: NewSchedule, note: string, reentry: boolean) => locked(async (connection, tournament) => {
   const day = await findDay(connection, tournament.id, from);
   if (!day) return { status: 404, error: 'Match day not found.' };
   if (day.status === 'CANCELLED') return { status: 409, error: 'This match day was cancelled.' };
@@ -68,18 +79,21 @@ export const moveDay = (staffId: number, from: string, next: NewSchedule, note: 
   await connection.execute('UPDATE tournaments SET start_date = LEAST(start_date, ?), end_date = GREATEST(end_date, ?) WHERE id = ?', [next.date, next.date, tournament.id]);
   // Everyone on this day needs to hear about the new change, also those told about an earlier one.
   await connection.execute('UPDATE checkout_hold_days SET moved_from = NULL, notified_at = NULL WHERE match_day_id = ?', [day.id]);
-  await recordAudit(connection, staffId, 'match_day_moved', { day: day.id, from, to: next.date, gateOpen: next.gateOpen, gateClose: next.gateClose, reason: note });
+  // New gate times on the same date are still the same visit.
+  const released = reentry && newDate ? await releaseEntries(connection, day.id) : 0;
+  await recordAudit(connection, staffId, 'match_day_moved', { day: day.id, from, to: next.date, released, gateOpen: next.gateOpen, gateClose: next.gateClose, reason: note });
   return { status: 200, date: next.date };
 });
 
 // Closes a day. Unused daily tickets go to another match day with the same codes. Season passes keep their other days.
-export const cancelDay = (staffId: number, from: string, replacement: string | null, note: string) => locked(async (connection, tournament) => {
+export const cancelDay = (staffId: number, from: string, replacement: string | null, note: string, reentry: boolean) => locked(async (connection, tournament) => {
   const day = await findDay(connection, tournament.id, from);
   if (!day) return { status: 404, error: 'Match day not found.' };
   if (day.status === 'CANCELLED') return { status: 409, error: 'This match day was already cancelled.' };
   const wait = await payingNow(connection, day.id);
   if (wait) return wait;
 
+  const released = reentry ? await releaseEntries(connection, day.id) : 0;
   // A pass that has no other match day left would be worthless, so it moves like a daily ticket.
   const [moving] = await connection.execute<(RowDataPacket & { id: string; category: Category; quantity: number })[]>(`
     SELECT ch.id, ch.category, ch.quantity FROM checkout_hold_days AS chd
@@ -119,7 +133,7 @@ export const cancelDay = (staffId: number, from: string, replacement: string | n
   }
   await connection.execute('UPDATE checkout_hold_days SET notified_at = NULL WHERE match_day_id = ?', [day.id]);
   await connection.execute("UPDATE match_days SET status = 'CANCELLED', schedule_note = ? WHERE id = ?", [note, day.id]);
-  await recordAudit(connection, staffId, 'match_day_cancelled', { day: day.id, from, to: replacement, bookings: moving.length, printed, reason: note });
+  await recordAudit(connection, staffId, 'match_day_cancelled', { day: day.id, from, to: replacement, bookings: moving.length, printed, released, reason: note });
   return { status: 200, moved: moving.reduce((sum, { quantity }) => sum + quantity, 0) };
 });
 

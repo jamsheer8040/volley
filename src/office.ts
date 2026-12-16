@@ -14,7 +14,7 @@ export type BookingSummary = {
 };
 export type BookingDetail = BookingSummary & {
   paidAt: string | null; expiresAt: string; dates: string[]; timeZone: string; canCheck: boolean;
-  tickets: { sequence: number; status: 'VALID' | 'BLOCKED'; entries: { date: string; at: string; staff: string }[] }[];
+  tickets: { sequence: number; status: 'VALID' | 'BLOCKED'; entries: { date: string; at: string; staff: string; counts: boolean }[] }[];
   payments: {
     id: string; amountPaise: number; currency: string; status: string; method: string | null; issue: string | null;
     at: string; resolvedAt: string | null; resolvedBy: string | null; note: string | null;
@@ -90,7 +90,7 @@ export async function readOfficeBooking(reference: string, issuer = false): Prom
   const [days, tickets, entries, payments, history] = await Promise.all([
     bookedDays(row.holdId),
     rows('SELECT sequence, status FROM tickets WHERE hold_id = ? ORDER BY sequence'),
-    rows(`SELECT tickets.sequence, md.local_date AS date, a.admitted_at AS at, staff.email AS staff
+    rows(`SELECT tickets.sequence, md.local_date AS date, a.admitted_at AS at, staff.email AS staff, a.entry_scope IS NOT NULL AS counts
       FROM admissions AS a JOIN tickets ON tickets.id = a.ticket_id JOIN match_days AS md ON md.id = a.match_day_id
       JOIN staff ON staff.id = a.staff_id WHERE tickets.hold_id = ? ORDER BY a.admitted_at`),
     rows(`SELECT p.id, p.amount_paise AS amountPaise, p.currency, p.status, p.method, p.issue, p.provider_created_at AS at,
@@ -104,7 +104,7 @@ export async function readOfficeBooking(reference: string, issuer = false): Prom
     ...toSummary(row), paidAt: row.paidAt && utc(row.paidAt), expiresAt: utc(row.expiresAt), timeZone: row.timeZone, dates: activeDays(days).map(({ date }) => date),
     canCheck: Boolean(row.orderId) && razorpayReady(),
     tickets: tickets.map(({ sequence, status }) => ({
-      sequence, status, entries: entries.filter((entry) => entry.sequence === sequence).map(({ date, at, staff }) => ({ date, at: utc(at), staff })),
+      sequence, status, entries: entries.filter((entry) => entry.sequence === sequence).map(({ date, at, staff, counts }) => ({ date, at: utc(at), staff, counts: Boolean(counts) })),
     })),
     payments: payments.map((payment) => ({
       ...payment, amountPaise: Number(payment.amountPaise), at: utc(payment.at), resolvedAt: payment.resolvedAt && utc(payment.resolvedAt),
@@ -201,7 +201,7 @@ export async function exportBookings(staffId: number) {
       (SELECT GROUP_CONCAT(md.local_date ORDER BY md.local_date SEPARATOR ' ') FROM checkout_hold_days AS hd
         JOIN match_days AS md ON md.id = hd.match_day_id WHERE hd.hold_id = s.holdId) AS days,
       (SELECT COUNT(*) FROM tickets WHERE tickets.hold_id = s.holdId AND tickets.status = 'BLOCKED') AS blocked,
-      (SELECT COUNT(*) FROM admissions JOIN tickets ON tickets.id = ticket_id WHERE tickets.hold_id = s.holdId) AS entries,
+      (SELECT COUNT(*) FROM admissions JOIN tickets ON tickets.id = ticket_id WHERE tickets.hold_id = s.holdId AND entry_scope IS NOT NULL) AS entries,
       (SELECT GROUP_CONCAT(issue ORDER BY provider_created_at SEPARATOR ' ') FROM payments
         WHERE payments.hold_id = s.holdId AND resolved_at IS NULL) AS openIssues
     FROM (${summary} AND (b.status IN ('PAID', 'PAYMENT_EXCEPTION') OR (b.status = 'CANCELLED' AND b.paid_at IS NOT NULL))) AS s

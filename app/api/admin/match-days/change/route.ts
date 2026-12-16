@@ -23,11 +23,11 @@ export const POST = (request: Request) => asAdmin(request, async (staffId) => {
   if (body.action === 'move') {
     const next = parseSchedule(body);
     if (!next) return refuse('Choose a valid date. Gate closing must be after opening.');
-    result = await moveDay(staffId, body.date, next, note);
+    result = await moveDay(staffId, body.date, next, note, body.reentry === true);
   } else if (body.action === 'cancel') {
     const replacement = body.replacement || null;
     if (replacement !== null && !isCalendarDate(replacement)) return refuse('Choose a valid match day for the tickets.');
-    result = await cancelDay(staffId, body.date, replacement, note);
+    result = await cancelDay(staffId, body.date, replacement, note, body.reentry === true);
   } else return refuse('Choose what to change.');
   const { status, ...rest } = result;
   return Response.json(rest, { status });

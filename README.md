@@ -162,7 +162,8 @@ and each change is recorded in `audit_log`.
 - **Cancel** closes the day and moves unused daily tickets and the printed allocation to another published match day,
   if it has enough places. Season passes keep their other days. A pass with no other day left moves too. This cannot be undone.
 
-Tickets already scanned for the day stay used, so nobody enters twice. A change waits while an online customer is paying
+People who already entered can come in once more on the new date, unless the admin turns that off. Their first entry stays
+in the booking history but no longer counts. New gate times on the same date do not allow a second entry. A change waits while an online customer is paying
 for that day. The website, booking page and newly downloaded PDFs show the new date and the note.
 
 **Tell customers** lists everyone affected with a prepared WhatsApp message. Staff press send for each one. The list

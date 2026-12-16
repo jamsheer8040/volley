@@ -50,7 +50,7 @@ export default function DayChanges({ day, days, busy, run, setNotice, reload }: 
     const form = new FormData(event.currentTarget);
     if (action === 'cancel' && !window.confirm(`Cancel ${name}? This cannot be undone.`)) return;
     void run(async () => {
-      const result = await request<{ date?: string; moved?: number }>(api, 'POST', { action, date: day.date,         newDate: form.get('newDate'), gateOpen: form.get('gateOpen'), gateClose: form.get('gateClose'), replacement: form.get('replacement'), note: form.get('note'),
+      const result = await request<{ date?: string; moved?: number }>(api, 'POST', { action, date: day.date,         newDate: form.get('newDate'), gateOpen: form.get('gateOpen'), gateClose: form.get('gateClose'), replacement: form.get('replacement'), note: form.get('note'), reentry: form.has('reentry'),
       });
       await reload();
       setCustomers(undefined);
@@ -82,7 +82,8 @@ export default function DayChanges({ day, days, busy, run, setNotice, reload }: 
           <p>Unused daily tickets move to that day with the same QR codes, if it has enough places. Season passes keep their other match days.</p>
         </>}
         <label>Note for customers<input name="note" minLength={3} maxLength={200} required placeholder="Rain. The ground is not playable." /></label>
-        <p>Tickets already scanned for this day stay used.</p>
+        <label className="admin-check"><input name="reentry" type="checkbox" defaultChecked /> Let people who already entered come in again on the new date</label>
+        <p>Turn this off only if the matches on this day were finished.</p>
         <button type="submit">{action === 'move' ? 'Save the new schedule' : `Cancel ${name}`}</button>
       </fieldset></form>}
       {telling && <>

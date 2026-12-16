@@ -732,7 +732,7 @@ test('a sold ticket works on the rescheduled date with the same codes, and not o
   const sold = await paidTicket(daily(2));
   const pass = await seasonPass();
   assert.equal((await scan(sold.tickets[1].qr)).result, 'ALLOWED');
-  assert.deepEqual(await moveDay(1, dates[0], at('2099-01-09'), 'Rain'), { status: 200, date: '2099-01-09' });
+  assert.deepEqual(await moveDay(1, dates[0], at('2099-01-09'), 'Rain', false), { status: 200, date: '2099-01-09' });
 
   const after = (await readTickets(sold.token))!;
   assert.deepEqual(after.tickets, sold.tickets);
@@ -751,15 +751,15 @@ test('a sold ticket works on the rescheduled date with the same codes, and not o
 }));
 
 test('a day cannot move to a taken or past date, or while someone is paying', { skip }, async () => withDayChanges(async () => {
-  assert.equal((await moveDay(1, dates[0], at(dates[1]), 'Rain')).status, 409);
-  assert.equal((await moveDay(1, dates[0], at('2020-01-01'), 'Rain')).status, 400);
-  assert.equal((await moveDay(1, dates[0], at(dates[0]), 'Rain')).status, 400);
-  assert.equal((await moveDay(1, '2099-01-20', at('2099-01-21'), 'Rain')).status, 404);
+  assert.equal((await moveDay(1, dates[0], at(dates[1]), 'Rain', false)).status, 409);
+  assert.equal((await moveDay(1, dates[0], at('2020-01-01'), 'Rain', false)).status, 400);
+  assert.equal((await moveDay(1, dates[0], at(dates[0]), 'Rain', false)).status, 400);
+  assert.equal((await moveDay(1, '2099-01-20', at('2099-01-21'), 'Rain', false)).status, 404);
   const paying = await reserve(daily());
-  assert.equal((await moveDay(1, dates[0], at('2099-01-09'), 'Rain')).status, 409);
-  assert.equal((await cancelDay(1, dates[0], dates[1], 'Rain')).status, 409);
+  assert.equal((await moveDay(1, dates[0], at('2099-01-09'), 'Rain', false)).status, 409);
+  assert.equal((await cancelDay(1, dates[0], dates[1], 'Rain', false)).status, 409);
   await expire(paying.id);
-  assert.equal((await moveDay(1, dates[0], { ...at(dates[0]), gateOpen: '17:00:00' }, 'Later start')).status, 200);
+  assert.equal((await moveDay(1, dates[0], { ...at(dates[0]), gateOpen: '17:00:00' }, 'Later start', false)).status, 200);
 }));
 
 test('cancelling a day moves unused daily tickets only when the new day has room', { skip }, async () => withDayChanges(async () => {
@@ -767,18 +767,18 @@ test('cancelling a day moves unused daily tickets only when the new day has room
   const used = await paidTicket();
   const pass = await seasonPass();
   assert.equal((await scan(used.tickets[0].qr)).result, 'ALLOWED');
-  assert.equal((await cancelDay(1, dates[0], null, 'Rain')).status, 400);
+  assert.equal((await cancelDay(1, dates[0], null, 'Rain', false)).status, 400);
   // The second day has 9 places left and needs 3 tickets plus the 5 printed ones.
   await database().query('UPDATE match_day_inventory SET capacity = 13 WHERE match_day_id = 2');
-  const full = await cancelDay(1, dates[0], dates[1], 'Rain');
+  const full = await cancelDay(1, dates[0], dates[1], 'Rain', false);
   assert.equal(full.status, 409);
   assert.match(full.error!, /1 more VIP/);
   assert.deepEqual((await readBooking(sold.token))?.dates, [dates[0]]);
 
   await database().query('UPDATE match_day_inventory SET capacity = 14 WHERE match_day_id = 2');
-  assert.deepEqual(await cancelDay(1, dates[0], dates[1], 'Rain'), { status: 200, moved: 3 });
+  assert.deepEqual(await cancelDay(1, dates[0], dates[1], 'Rain', false), { status: 200, moved: 3 });
   assert.deepEqual(await vipLeft(), [0]);
-  assert.equal((await cancelDay(1, dates[0], dates[1], 'Rain')).status, 409);
+  assert.equal((await cancelDay(1, dates[0], dates[1], 'Rain', false)).status, 409);
   assert.deepEqual((await readTickets(sold.token))!.tickets, sold.tickets);
   assert.deepEqual((await readBooking(sold.token))?.notes, [{ date: dates[1], note: 'Moved from 2 Jan. Rain' }]);
   assert.equal((await scan(sold.tickets[0].qr)).result, 'WRONG_DAY');
@@ -796,8 +796,39 @@ test('a pass with no other match day moves with the daily tickets', { skip }, as
   await database().query("UPDATE match_days SET status = 'DRAFT' WHERE id = 2");
   const pass = await paidTicket({ ...daily(), type: 'season', date: null }, guest({ expectedPricePaise: 80000, expectedDates: [dates[0]] }));
   await database().query("UPDATE match_days SET status = 'PUBLISHED' WHERE id = 2");
-  assert.deepEqual(await cancelDay(1, dates[0], dates[1], 'Rain'), { status: 200, moved: 1 });
+  assert.deepEqual(await cancelDay(1, dates[0], dates[1], 'Rain', false), { status: 200, moved: 1 });
   assert.equal((await scan(pass.tickets[0].qr, { testDate: dates[1] })).result, 'ALLOWED');
+}));
+
+test('people who entered before the rain can enter once more on the new date', { skip }, async () => withDayChanges(async () => {
+  const sold = await paidTicket(daily(2));
+  const pass = await seasonPass();
+  for (const qr of [sold.tickets[0].qr, pass.tickets[0].qr]) assert.equal((await scan(qr)).result, 'ALLOWED');
+  // Only the gate time changed, so this is still the same visit.
+  assert.equal((await moveDay(1, dates[0], { ...at(dates[0]), gateOpen: '17:00:00' }, 'Rain', true)).status, 200);
+  assert.equal((await scan(sold.tickets[0].qr)).result, 'ALREADY_USED');
+
+  assert.equal((await moveDay(1, dates[0], at('2099-01-09'), 'Rain', true)).status, 200);
+  assert.equal((await gateSummary(2, '2099-01-09'))?.entries, 0);
+  assert.equal((await scan(sold.tickets[0].qr)).result, 'WRONG_DAY');
+  for (const qr of [sold.tickets[0].qr, sold.tickets[1].qr, pass.tickets[0].qr]) {
+    assert.equal((await scan(qr, { testDate: '2099-01-09' })).result, 'ALLOWED');
+    assert.equal((await scan(qr, { testDate: '2099-01-09' })).result, 'ALREADY_USED');
+  }
+  assert.deepEqual((await readOfficeBooking(sold.reference))!.tickets[0].entries.map(({ counts }) => counts), [false, true]);
+}));
+
+test('re-entry also works after a cancelled day, and a refused change keeps entries used', { skip }, async () => withDayChanges(async () => {
+  const sold = await paidTicket();
+  assert.equal((await scan(sold.tickets[0].qr)).result, 'ALLOWED');
+  await database().query('UPDATE match_day_inventory SET capacity = 10 WHERE match_day_id = 2');
+  assert.equal((await cancelDay(1, dates[0], dates[1], 'Rain', true)).status, 409);
+  assert.equal((await scan(sold.tickets[0].qr)).result, 'ALREADY_USED');
+  await database().query('UPDATE match_day_inventory SET capacity = 15 WHERE match_day_id = 2');
+  assert.deepEqual(await cancelDay(1, dates[0], dates[1], 'Rain', true), { status: 200, moved: 1 });
+  const results = [];
+  for (let i = 0; i < 2; i++) results.push((await scan(sold.tickets[0].qr, { testDate: dates[1] })).result);
+  assert.deepEqual(results, ['ALLOWED', 'ALREADY_USED']);
 }));
 
 test('the customer list covers affected bookings and drafts, and only admins change days', { skip }, async () => withDayChanges(async () => {
@@ -817,7 +848,7 @@ test('the customer list covers affected bookings and drafts, and only admins cha
   assert.equal((await told())[sold.reference][1], true);
   assert.equal((await issueOrder(1, draft.reference, received(50000))).status, 200);
   // A later change means everyone has to be told again.
-  assert.equal((await moveDay(1, dates[1], at('2099-01-05'), 'Rain again')).status, 200);
+  assert.equal((await moveDay(1, dates[1], at('2099-01-05'), 'Rain again', false)).status, 200);
   assert.ok((await dayCustomers('2099-01-05'))!.every(({ told }) => !told));
   const [[{ changes }]] = await database().query<any[]>("SELECT COUNT(*) AS changes FROM audit_log WHERE action LIKE 'match_day_%'");
   assert.equal(changes, 2);

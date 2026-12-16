@@ -126,7 +126,7 @@ export async function gateSummary(staffId: number, testDate?: string) {
   const gate = await activeGate(testDate);
   if (!gate) return null;
   const [[day]] = await database().execute<(RowDataPacket & { entries: number })[]>(`
-    SELECT (SELECT COUNT(*) FROM admissions WHERE match_day_id = match_days.id) AS entries
+    SELECT (SELECT COUNT(*) FROM admissions WHERE match_day_id = match_days.id AND entry_scope IS NOT NULL) AS entries
     FROM match_days WHERE tournament_id = ? AND local_date = ? AND status = 'PUBLISHED'
   `, [gate.id, gate.today]);
   const [recent] = await database().execute<(RowDataPacket & { result: ScanResult; number: string | null; category: string | null; at: string })[]>(`
