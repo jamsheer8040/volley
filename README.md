@@ -113,6 +113,10 @@ Set `TEST_PAYMENTS_ENABLED=true` while `APP_ORIGIN` is on `localhost` to show a
 steps as a real payment, and marks them as test tickets. It stays off on any
 other address and with live Razorpay keys.
 
+To test with today's date, run `npm run test:event on`. It switches the local site to a separate event for today
+and tomorrow, copying prices and payment settings from the real one. Run it again on another day for a new test
+event. `npm run test:event off` switches back. The real event and its bookings are not changed.
+
 Customers download their PDF from `GET /api/bookings/<token>/tickets`. PDF text
 supports Latin letters only. A name in another script is left off the ticket.
 
