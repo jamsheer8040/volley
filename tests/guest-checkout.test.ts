@@ -4,12 +4,17 @@ import { checkoutPolicy, matchesGuestQuote, parseGuestCheckout } from '../src/gu
 
 const checkout = {
   name: ' Test Guest ', mobile: '+91 90000-00000', email: 'Guest@example.test',
-  confirmEmail: 'guest@example.test', acceptPolicy: true, policyVersion: checkoutPolicy.version,
+  acceptPolicy: true, policyVersion: checkoutPolicy.version,
   expectedPricePaise: 12550, expectedDates: ['2027-01-03', '2027-01-02'],
 };
 
-test('guest checkout validates contact details, confirmation and policy consent', () => {
-  assert.deepEqual(parseGuestCheckout({ ...checkout, confirmEmail: 'typo@example.test' }), { error: 'The email addresses must match.' });
+test('guest checkout validates contact details and policy consent', () => {
+  assert.deepEqual(parseGuestCheckout({ ...checkout, email: 'guest@example' }), { error: 'Enter a valid email address.' });
+  for (const email of ['', ' ', null, undefined]) {
+    const blank = parseGuestCheckout({ ...checkout, email });
+    assert.ok('guest' in blank);
+    assert.equal(blank.guest.email, '');
+  }
   assert.deepEqual(parseGuestCheckout({ ...checkout, acceptPolicy: false }), { error: 'Accept the current ticket policy to continue.' });
   assert.deepEqual(parseGuestCheckout({ ...checkout, policyVersion: 'old' }), { error: 'Accept the current ticket policy to continue.' });
   assert.deepEqual(parseGuestCheckout({ ...checkout, mobile: 'incomplete' }), { error: 'Enter a valid mobile number.' });

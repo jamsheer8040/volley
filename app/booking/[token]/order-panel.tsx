@@ -10,7 +10,7 @@ const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', y
 function orderMessage(booking: Booking) {
   return [
     `Ticket order ${booking.reference}`,
-    `Name: ${booking.name}`, `Mobile: ${booking.mobile}`, `Email: ${booking.email}`,
+    `Name: ${booking.name}`, `Mobile: ${booking.mobile}`, ...(booking.email ? [`Email: ${booking.email}`] : []),
     `Tickets: ${booking.quantity} × ${booking.category} ${booking.type === 'daily' ? 'daily ticket' : 'season pass'}`,
     `Match ${booking.dates.length > 1 ? 'days' : 'day'}: ${booking.dates.map((date) => day.format(new Date(date))).join(', ')}`,
     `Total: ${money.format(booking.amountPaise / 100)}`,

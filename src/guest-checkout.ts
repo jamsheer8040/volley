@@ -8,6 +8,7 @@ export const checkoutPolicy = {
 export type GuestCheckout = {
   name: string;
   mobile: string;
+  // Empty when the customer gave none.
   email: string;
   policyVersion: string;
   expectedPricePaise: number;
@@ -18,18 +19,16 @@ type Input = Record<string, unknown>;
 const emailAddress = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const field = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 
-// Staff can leave the email out and do not accept the policy for the customer.
+// The email can be left out. Staff do not accept the policy for the customer.
 export function parseGuestCheckout(body: Input, byStaff = false): { guest: GuestCheckout } | { error: string } {
   const name = field(body.name);
   const rawMobile = field(body.mobile);
   const mobile = rawMobile.replace(/[ ()-]/g, '');
   const email = field(body.email).toLowerCase();
-  const confirmation = field(body.confirmEmail).toLowerCase();
 
   if (!name || name.length > 120 || /[\x00-\x1f\x7f]/.test(name)) return { error: 'Enter a valid name.' };
   if (rawMobile.length > 30 || !/^\+?[0-9]{8,15}$/.test(mobile)) return { error: 'Enter a valid mobile number.' };
-  if ((email || !byStaff) && (email.length > 254 || !emailAddress.test(email))) return { error: 'Enter a valid email address.' };
-  if (!byStaff && email !== confirmation) return { error: 'The email addresses must match.' };
+  if (email && (email.length > 254 || !emailAddress.test(email))) return { error: 'Enter a valid email address.' };
   if (!byStaff && (body.acceptPolicy !== true || body.policyVersion !== checkoutPolicy.version)) {
     return { error: 'Accept the current ticket policy to continue.' };
   }

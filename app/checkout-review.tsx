@@ -49,13 +49,9 @@ export default function CheckoutReview({
     const values = new FormData(event.currentTarget);
     const form = {
       name: values.get('name'), mobile: values.get('mobile'), email: values.get('email'),
-      confirmEmail: values.get('confirmEmail'), acceptPolicy: values.has('acceptPolicy'),
+      acceptPolicy: values.has('acceptPolicy'),
       policyVersion: checkoutPolicy.version, expectedPricePaise: unitPricePaise, expectedDates: coveredDates,
     };
-    if (String(form.email).trim().toLowerCase() !== String(form.confirmEmail).trim().toLowerCase()) {
-      setError('The email addresses must match.');
-      return;
-    }
     const request = { type, category, quantity, date: type === 'daily' ? coveredDates[0] : null, guest: form };
     const requestKey = JSON.stringify(request);
     if (attempt.current?.request !== requestKey) attempt.current = { id: crypto.randomUUID(), request: requestKey };
@@ -105,8 +101,7 @@ export default function CheckoutReview({
             <fieldset disabled={busy}>
               <label>Full name<input name="name" autoComplete="name" maxLength={120} required /></label>
               <label>Mobile number<input name="mobile" type="tel" autoComplete="tel" maxLength={30} required /></label>
-              <label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required /></label>
-              <label>Confirm email address<input name="confirmEmail" type="email" maxLength={254} required /></label>
+              <label>Email address (optional)<input name="email" type="email" autoComplete="email" maxLength={254} /></label>
               <details><summary>Ticket terms and no-refund policy</summary><p>{checkoutPolicy.text}</p></details>
               <label className="checkout-consent"><input name="acceptPolicy" type="checkbox" required /> I accept the ticket terms and no-refund policy.</label>
               {error && <p className="checkout-error" role="alert">{error}</p>}

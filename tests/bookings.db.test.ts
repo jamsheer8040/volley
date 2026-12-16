@@ -12,6 +12,7 @@ import { cancelDay, dayCustomers, markTold, moveDay } from '../src/day-changes.t
 import { database } from '../src/db.ts';
 import { reconcileOrder, reconcilePending, startPayment } from '../src/payments.ts';
 import { simulatePayment, testPaymentsEnabled } from '../src/test-payments.ts';
+import { POST as holdRoute } from '../app/api/checkout/holds/route.ts';
 import { disableTestEvent, startTestEvent } from '../src/events.ts';
 import { POST as eventsRoute } from '../app/api/admin/events/route.ts';
 import { PUT as inventoryRoute } from '../app/api/admin/inventory/route.ts';
@@ -932,5 +933,25 @@ test('a test event can be started, prepared around, and disabled without touchin
     await database().query("DELETE FROM tournaments WHERE kind = 'TEST'");
     await database().query('UPDATE tournaments SET active = TRUE');
     await database().query('UPDATE season_products SET price_paise = 80000');
+  }
+});
+
+test('customers without an email can book and do not share one attempt limit', { skip }, async () => {
+  const before = process.env.CHECKOUT_HOLDS_ENABLED;
+  process.env.CHECKOUT_HOLDS_ENABLED = 'true';
+  try {
+    const book = async (mobile: string) => await holdRoute(new Request('http://localhost:3000/api/checkout/holds', {
+      method: 'POST', headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' },
+      body: JSON.stringify({ ...daily(), guest: { ...guest({ mobile }), email: '', acceptPolicy: true } }),
+    }));
+    // Different customers: one refused for the same email limit would show up after the tenth.
+    const replies = [];
+    for (let i = 0; i < 12; i++) replies.push(await book('+9198000000' + (10 + i)));
+    assert.ok(replies.every(({ status }) => status !== 429 && status !== 400), replies.map(({ status }) => status).join());
+    assert.ok(replies[0].ok);
+    const { hold } = await replies[0].json();
+    assert.equal((await readBooking(hold.token))!.email, '');
+  } finally {
+    if (before === undefined) delete process.env.CHECKOUT_HOLDS_ENABLED; else process.env.CHECKOUT_HOLDS_ENABLED = before;
   }
 });

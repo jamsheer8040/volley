@@ -22,7 +22,8 @@ export async function POST(request: Request) {
   // Many phones share one mobile network address, so that limit is much looser than the contact limits.
   const address = request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim();
   const allowed = await Promise.all([
-    allowAttempt('checkout:email:' + parsed.guest.email, 10),
+    // Customers without an email must not share one limit.
+    ...(parsed.guest.email ? [allowAttempt('checkout:email:' + parsed.guest.email, 10)] : []),
     allowAttempt('checkout:mobile:' + parsed.guest.mobile, 10),
     ...(address ? [allowAttempt('checkout:address:' + address, 100)] : []),
   ]);

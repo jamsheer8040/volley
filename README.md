@@ -49,7 +49,7 @@ selection. Expired holds are ignored for capacity and a new attempt needs a
 new ID. Leave the endpoint disabled on public deployments until guest
 live payments have been tested. With live
 inventory, `APP_ORIGIN` and the flag configured, the ticket review lets a guest
-enter sample contact details, confirm email, accept the test ticket policy,
+enter sample contact details (email is optional), accept the test ticket policy,
 and reserve without payment. The API checks the price and covered dates
 shown in review against the current catalog before it creates a hold. It
 stores the policy version and acceptance time on the same transaction as
