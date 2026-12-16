@@ -118,7 +118,7 @@ nav { display: flex; align-items: center; gap: 24px; color: #44536d; font-size: 
 .ticket-types input, .date-choice input, .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ticket-types label span { display: block; text-align: center; padding: 15px 8px; color: var(--muted); font-weight: 800; border-radius: 10px; }
 .ticket-types input:checked + span { color: var(--deep-blue); background: white; box-shadow: 0 2px 10px #344b7715; }
-.dates { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; margin-bottom: 23px; }
+.dates { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px,1fr)); gap: 12px; margin-bottom: 23px; }
 .date-card { height: 100%; display: grid; gap: 13px; padding: 19px 16px; border: 1px solid var(--line); background: white; border-radius: 15px; }
 .date-card small { color: var(--muted); text-transform: uppercase; font-size: 11px; }
 .date-card strong { font-size: 24px; text-transform: uppercase; }
@@ -221,7 +221,7 @@ dialog::backdrop { background: #1a245c70; }
     margin-inline: 7px;
   }
   .ribbon { font-size: 10px; letter-spacing: .1em; padding: 11px 8px; }
-  .dates { gap: 6px; }
+  .dates { grid-template-columns: repeat(auto-fit, minmax(90px,1fr)); gap: 6px; }
   .date-card { padding: 12px 7px; gap: 8px; }
   .date-card strong { font-size: 18px; }
   .date-card > span { font-size: 11px; }

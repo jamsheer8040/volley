@@ -6,9 +6,13 @@ import type { Category, OfferAvailability } from '../src/inventory.ts';
 import CheckoutReview from './checkout-review';
 
 const previewDays = [
-  { weekday: 'Friday', date: '22 Jan', event: 'Opening day' },
-  { weekday: 'Saturday', date: '23 Jan', event: 'League matches' },
-  { weekday: 'Sunday', date: '24 Jan', event: 'Grand finals' },
+  { weekday: 'Saturday', date: '2 Jan', event: 'Match day' },
+  { weekday: 'Sunday', date: '3 Jan', event: 'Match day' },
+  { weekday: 'Monday', date: '4 Jan', event: 'Match day' },
+  { weekday: 'Tuesday', date: '5 Jan', event: 'Match day' },
+  { weekday: 'Wednesday', date: '6 Jan', event: 'Match day' },
+  { weekday: 'Thursday', date: '7 Jan', event: 'Match day' },
+  { weekday: 'Friday', date: '8 Jan', event: 'Match day' },
 ];
 const categories = [
   { name: 'Gallery', text: 'Feel the crowd. Live the game.', daily: 100, season: 250 },
@@ -60,7 +64,7 @@ export default function TicketSelector({ catalog, checkoutEnabled = false }: { c
     ? catalogDays.slice(day, day + 1).map(({ date }) => date)
     : catalogDays.map(({ date }) => date);
   const dates = preview
-    ? (type === 'daily' ? `${days[day].date} 2027 · ${days[day].event}` : '22–24 Jan 2027 · All match days')
+    ? (type === 'daily' ? `${days[day].date} 2027 · ${days[day].event}` : '2–8 Jan 2027 · All match days')
     : type === 'daily' && catalogDays[day]
       ? fullDateFormat.format(new Date(catalogDays[day].date))
       : type === 'season' && catalogDays.length
@@ -138,7 +142,7 @@ export default function TicketSelector({ catalog, checkoutEnabled = false }: { c
         </div>
         <aside className="booking" aria-labelledby="booking-title">
           <h3 id="booking-title">Your booking <small>({count})</small></h3>
-          <div className="booking-event"><strong>{catalog?.tournament.name ?? 'Above the net.'}</strong><span>{dates}{(preview || catalog) && <><br />{catalog?.tournament.venue ?? 'Volleyball Arena'}</>}</span></div>
+          <div className="booking-event"><strong>{catalog?.tournament.name ?? 'Above the net.'}</strong><span>{dates}{(preview || catalog) && <><br />{catalog?.tournament.venue ?? 'HBM Ground, Nambamvayal'}</>}</span></div>
           <div className="booking-lines" aria-live="polite">
             {selected ? <p>{count} × {selected.name} {type === 'daily' ? 'daily ticket' : 'season pass'}<strong>{money.format(total)}</strong></p> : <p>Select your tickets to get started.</p>}
           </div>

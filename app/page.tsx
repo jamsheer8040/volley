@@ -11,7 +11,7 @@ export default async function Home() {
   const tournament = catalog?.tournament;
   const dateRange = tournament
     ? eventDate.formatRange(new Date(tournament.startDate), new Date(tournament.endDate))
-    : '22–24 Jan 2027';
+    : '2–8 Jan 2027';
   return (
     <div className="page" id="top">
       <header className="site-header">
@@ -31,7 +31,7 @@ export default async function Home() {
             <p className="hero-event">{tournament?.name ?? 'Volleyball Championship'}</p>
             <p className="hero-description">Big hits. Bigger moments.<br />Experience the game live.</p>
             {catalog !== null && <ul className="event-details" aria-label="Event details">
-              <li>▣ {dateRange}</li><li>♦ {tournament?.venue ?? 'Volleyball Arena'}</li>
+              <li>▣ {dateRange}</li><li>♦ {tournament?.venue ?? 'HBM Ground, Nambamvayal'}</li>
             </ul>}
           </div>
           <div className="hero-art" role="img" aria-label="SASC All India Volley 2027 tournament logo set" />
