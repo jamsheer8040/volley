@@ -31,16 +31,39 @@ async function api<T>(url: string, method = 'GET', body?: object): Promise<T> {
   return result as T;
 }
 
+// Two quick rising notes for allowed, two long low buzzes for refused.
+// The buzz is a sawtooth, because phone speakers cannot play a plain low note loudly.
+const sounds = {
+  good: { wave: 'triangle', volume: 0.9, notes: [[1047, 0, 0.12], [1568, 0.13, 0.25]] },
+  bad: { wave: 'sawtooth', volume: 0.6, notes: [[330, 0, 0.28], [262, 0.38, 0.45]] },
+} as const;
+
 let audio: AudioContext | undefined;
-function signal(good: boolean) {
-  try { navigator.vibrate?.(good ? 120 : [200, 100, 200]); } catch { /* Not supported on this phone. */ }
+// Phones allow sound only after a tap, and stop it when the app was in the background.
+function allowSound() {
+  try { audio ??= new AudioContext(); if (audio.state !== 'running') audio.resume().catch(() => {}); } catch { /* No sound on this phone. */ }
+}
+function play(good: boolean) {
   if (!audio) return;
-  const tone = audio.createOscillator(), volume = audio.createGain();
-  tone.frequency.value = good ? 880 : 220;
-  volume.gain.value = 0.2;
-  tone.connect(volume).connect(audio.destination);
-  tone.start();
-  tone.stop(audio.currentTime + (good ? 0.15 : 0.5));
+  if (audio.state !== 'running') audio.resume().catch(() => {});
+  const { wave, volume, notes } = sounds[good ? 'good' : 'bad'];
+  for (const [pitch, start, length] of notes) {
+    const tone = audio.createOscillator(), level = audio.createGain(), at = audio.currentTime + start;
+    tone.type = wave;
+    tone.frequency.value = pitch;
+    // Fade in and out quickly, so the notes do not click.
+    level.gain.setValueAtTime(0, at);
+    level.gain.linearRampToValueAtTime(volume, at + 0.01);
+    level.gain.setValueAtTime(volume, at + length - 0.04);
+    level.gain.linearRampToValueAtTime(0, at + length);
+    tone.connect(level).connect(audio.destination);
+    tone.start(at);
+    tone.stop(at + length);
+  }
+}
+function signal(good: boolean) {
+  try { navigator.vibrate?.(good ? 120 : [300, 100, 300]); } catch { /* Not supported on this phone. */ }
+  try { play(good); } catch { /* The colour and text still show the result. */ }
 }
 
 export default function Scanner() {
@@ -168,7 +191,7 @@ export default function Scanner() {
   const scan = outcome?.kind === 'scan' ? outcome.scan : undefined;
 
   return (
-    <main className="scan-shell">
+    <main className="scan-shell" onClickCapture={allowSound}>
       <header>
         <h1>Gate scanner</h1>
         {signedIn && <button type="button" className="scan-plain" onClick={signOut}>Sign out</button>}
@@ -185,7 +208,12 @@ export default function Scanner() {
           <p className="scan-day"><strong>{dayText(summary.today)}</strong> {summary.matchDay ? <>· {summary.entries} entered today</> : <b>· No match today</b>}</p>
           <div className="scan-camera">
             {cameraOn ? <><video ref={video} muted playsInline /><span className="scan-frame" aria-hidden="true" /></>
-              : <button type="button" onClick={() => { audio ??= new AudioContext(); void audio.resume(); setError(''); setCameraOn(true); }}>Start camera</button>}
+              : <button type="button" onClick={() => { setError(''); setCameraOn(true); }}>Start camera</button>}
+          </div>
+          <div className="scan-sounds" role="group" aria-label="Test the sounds">
+            <span>Test sound</span>
+            <button type="button" className="scan-plain" onClick={() => signal(true)}>✓ Allowed</button>
+            <button type="button" className="scan-plain" onClick={() => signal(false)}>✕ Refused</button>
           </div>
           {summary.manualCode && (
             <form className="scan-code" onSubmit={enterCode}>

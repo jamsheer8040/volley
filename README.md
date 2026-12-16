@@ -161,6 +161,9 @@ shown on tickets but do not block a scan. Staff decide at the gate.
 Each scan of a real ticket shows the name and mobile number of the person who booked,
 so staff can check them. The recent scan list and scan history leave them out.
 
+Two rising notes mean allowed. Two low buzzes mean refused or no connection. **Test sound** on the scanner plays both.
+Phones play sound only after the first tap, and an iPhone in silent mode may stay quiet.
+
 Manual codes are off until an admin turns them on at `/admin`. Each change is
 recorded in `audit_log`. A staff member is stopped for 15 minutes after 20 wrong
 codes. With simulated payments enabled, the scanner accepts test tickets. The
