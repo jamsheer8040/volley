@@ -5,7 +5,8 @@ import type { TicketSet } from './tickets.ts';
 const day = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const shortDay = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
-const blue = rgb(0.13, 0.22, 0.72), ink = rgb(0.07, 0.11, 0.17), muted = rgb(0.36, 0.41, 0.5), orange = rgb(0.96, 0.43, 0.26), white = rgb(1, 1, 1);
+// The same grape colors as app/ticketing.css.
+const dark = rgb(0.24, 0.07, 0.39), grape = rgb(0.44, 0.18, 0.66), ink = rgb(0.15, 0.07, 0.23), muted = rgb(0.42, 0.36, 0.48), orange = rgb(0.96, 0.43, 0.26), white = rgb(1, 1, 1);
 
 // The built-in PDF fonts only cover Latin letters. Returns '' when nothing readable would be left.
 function printable(font: PDFFont, text: string) {
@@ -43,13 +44,13 @@ export async function ticketPdf({ booking, tickets, days, unitPricePaise, test }
     const centered = (value: string, y: number, size: number, font = regular, color = ink) =>
       text(value, (420 - font.widthOfTextAtSize(value, size)) / 2, y, size, font, color);
 
-    page.drawRectangle({ x: 0, y: 505, width: 420, height: 90, color: blue });
+    page.drawRectangle({ x: 0, y: 505, width: 420, height: 90, color: dark });
     lines(bold, event, 17, 364, 2).forEach((line, row) => text(line, 28, 561 - row * 20, 17, bold, white));
     lines(regular, printable(regular, booking.venue), 11, 364, 1).forEach((line) => text(line, 28, 517, 11, regular, white));
-    page.drawRectangle({ x: 0, y: 501, width: 420, height: 4, color: orange });
+    page.drawRectangle({ x: 0, y: 501, width: 420, height: 4, color: grape });
 
     text(`${booking.category.toUpperCase()}  |  ${season ? 'SEASON PASS' : 'DAILY TICKET'}`, 28, 472, 17, bold);
-    text(dates, 28, 451, 13, bold, blue);
+    text(dates, 28, 451, 13, bold, grape);
     if (gates) text(gates, 28, 435, 10, regular, muted);
 
     const { modules } = QRCode.create(ticket.qr, { errorCorrectionLevel: 'M' });

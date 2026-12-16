@@ -131,11 +131,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
   const activeDay = usableDays.find((day) => day.date === date) ?? usableDays[0];
 
   const show = (key: Tab, reference?: string) => { setTab(key); setOpened(reference); setError(''); setNotice(''); };
-  const tabBar = (keys: Tab[]) => (
-    <nav className="admin-tabs" aria-label="Admin sections">{keys.map((key) =>
-      <button key={key} type="button" aria-pressed={tab === key} disabled={busy} onClick={() => show(key)}>{tabs[key]}</button>)}
-    </nav>
-  );
+  const sections: Tab[] = role === 'ISSUER' ? ['bookings', 'issue'] : isAdmin(role) && data?.tournament ? Object.keys(tabs) as Tab[] : [];
   const sales = <>
     {tab === 'bookings' && <BookingsPanel busy={busy} run={run} setNotice={setNotice} admin={isAdmin(role)} initial={opened} />}
     {tab === 'issue' && <IssuePanel busy={busy} run={run} onIssued={(reference) => show('bookings', reference)} />}
@@ -143,8 +139,11 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
 
   return (
     <main className="admin-shell">
-      <header className="admin-top">
+      <header className="admin-side">
         <div><p className="eyebrow">Courtside</p><h1>Tournament admin</h1></div>
+        {sections.length > 0 && <nav className="admin-tabs" aria-label="Admin sections">{sections.map((key) =>
+          <button key={key} type="button" aria-pressed={tab === key} disabled={busy} onClick={() => show(key)}>{tabs[key]}</button>)}
+        </nav>}
         <div className="admin-links">
           <a href="/">Public ticket page ↗</a>
           {role !== 'ISSUER' && <a href="/scan">Gate scanner ↗</a>}
@@ -154,6 +153,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
           })}>Sign out</button>}
         </div>
       </header>
+      <div className="admin-main">
       {error && <p role="alert" className="admin-error">{error}</p>}
       {notice && <p role="status" className="admin-notice">{notice}</p>}
       {!configured ? (
@@ -174,7 +174,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
             </fieldset>
           </form>
         </Panel>
-      ) : role === 'ISSUER' ? <>{tabBar(['bookings', 'issue'])}{sales}</> : !isAdmin(role) ? (
+      ) : role === 'ISSUER' ? sales : !isAdmin(role) ? (
         <Panel title="Admin account required"><p>This account has scanner access. Sign out and use a tournament admin account.</p></Panel>
       ) : !data ? (
         <Panel title="Tournament settings"><button type="button" disabled={busy} onClick={() => void run(async () => setData(await loadAdmin()))}>Load settings</button></Panel>
@@ -200,7 +200,6 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
         </Panel>
       ) : (
         <>
-          {tabBar(Object.keys(tabs) as Tab[])}
           {sales}
           {tab === 'payments' && <PaymentSettingsPanel busy={busy} run={run} setNotice={setNotice} />}
           {tab === 'staff' && <StaffPanel busy={busy} run={run} setNotice={setNotice} />}
@@ -273,6 +272,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
           </>}
         </>
       )}
+      </div>
     </main>
   );
 }
