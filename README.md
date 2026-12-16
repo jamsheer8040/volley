@@ -113,6 +113,13 @@ Set `TEST_PAYMENTS_ENABLED=true` while `APP_ORIGIN` is on `localhost` to show a
 steps as a real payment, and marks them as test tickets. It stays off on any
 other address and with live Razorpay keys.
 
+## Installing as an app
+
+Customers can install the site from `/`, and gate staff can install the scanner from `/scan` as a second app with its own
+icon. The two manifests are in `public/`. `public/sw.js` saves only the public files listed in it and shows
+`offline.html` when a page cannot load. Change its `version` whenever a listed file changes. It runs in production
+builds only, and phones accept it only on a trusted https address, so test it after hosting.
+
 ## Test event and real event
 
 One event is on the website at a time. `tournaments.kind` is `REAL`, `TEST` or `ARCHIVED` (kept for reference only).
