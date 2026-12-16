@@ -3,6 +3,7 @@
 import jsQR from 'jsqr';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Scan, ScanResult } from '../../src/gate.ts';
+import { welcomeText } from '../../src/welcome.ts';
 
 type Summary = {
   today: string; timeZone: string; manualCode: boolean; matchDay: boolean; entries: number;
@@ -42,6 +43,24 @@ let audio: AudioContext | undefined;
 // Phones allow sound only after a tap, and stop it when the app was in the background.
 function allowSound() {
   try { audio ??= new AudioContext(); if (audio.state !== 'running') audio.resume().catch(() => {}); } catch { /* No sound on this phone. */ }
+  // iPhones also need the first speech to come from a tap, so say nothing once.
+  if (!speechAllowed && 'speechSynthesis' in window) { speechAllowed = true; speechSynthesis.speak(new SpeechSynthesisUtterance('')); }
+}
+
+let speechAllowed = false, welcomeTimer = 0;
+// Uses only voices stored on the phone, so a customer's name is not sent to a speech service.
+function sayWelcome(name?: string | null) {
+  if (!('speechSynthesis' in window)) return;
+  const voices = speechSynthesis.getVoices().filter(({ localService }) => localService);
+  const pick = (language: string) => voices.find(({ lang }) => lang.replace('_', '-').toLowerCase().startsWith(language));
+  const malayalam = pick('ml'), text = welcomeText(name), otherScript = /[^\p{Script=Latin}\p{P}\s]/u.test(text);
+  const voice = otherScript && malayalam ? malayalam : pick('en-in') ?? pick('en');
+  if (!voice) return;
+  const speech = new SpeechSynthesisUtterance(otherScript && voice !== malayalam ? 'Welcome' : text);
+  speech.voice = voice;
+  speech.lang = voice.lang;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(speech);
 }
 function play(good: boolean) {
   if (!audio) return;
@@ -61,15 +80,21 @@ function play(good: boolean) {
     tone.stop(at + length);
   }
 }
-function signal(good: boolean) {
+function signal(good: boolean, welcome = false, name?: string | null) {
+  window.clearTimeout(welcomeTimer);
+  try { window.speechSynthesis?.cancel(); } catch { /* No speech on this phone. */ }
   try { navigator.vibrate?.(good ? 120 : [300, 100, 300]); } catch { /* Not supported on this phone. */ }
   try { play(good); } catch { /* The colour and text still show the result. */ }
+  // After the two notes.
+  if (good && welcome) welcomeTimer = window.setTimeout(() => { try { sayWelcome(name); } catch { /* The beep was already played. */ } }, 420);
 }
 
 export default function Scanner() {
   const video = useRef<HTMLVideoElement>(null);
   const paused = useRef(true);
   const last = useRef({ value: '', until: 0 });
+  const sayNames = useRef(true);
+  const [namesOn, setNamesOn] = useState(true);
   const [signedIn, setSignedIn] = useState<boolean>();
   const [summary, setSummary] = useState<Summary>();
   const [cameraOn, setCameraOn] = useState(false);
@@ -77,6 +102,18 @@ export default function Scanner() {
   const [outcome, setOutcome] = useState<Outcome>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Each phone remembers its own choice.
+  useEffect(() => {
+    try { sayNames.current = localStorage.getItem('scan-say-names') !== 'off'; } catch { /* Keep it on. */ }
+    setNamesOn(sayNames.current);
+    window.speechSynthesis?.getVoices();
+  }, []);
+  function switchNames(on: boolean) {
+    sayNames.current = on;
+    setNamesOn(on);
+    try { localStorage.setItem('scan-say-names', on ? 'on' : 'off'); } catch { /* It stays until the page closes. */ }
+  }
 
   const fail = useCallback((failure: unknown) => {
     if (failure instanceof SignedOut) { setSignedIn(false); setCameraOn(false); setOutcome(undefined); return; }
@@ -97,7 +134,7 @@ export default function Scanner() {
     try {
       const scan = await api<Scan>('/api/gate', 'POST', attempt);
       setOutcome({ kind: 'scan', scan });
-      signal(scan.result === 'ALLOWED');
+      signal(scan.result === 'ALLOWED', sayNames.current, scan.name);
       load().catch(() => {});
     } catch (failure) {
       if (failure instanceof SignedOut) fail(failure);
@@ -212,8 +249,9 @@ export default function Scanner() {
           </div>
           <div className="scan-sounds" role="group" aria-label="Test the sounds">
             <span>Test sound</span>
-            <button type="button" className="scan-plain" onClick={() => signal(true)}>✓ Allowed</button>
+            <button type="button" className="scan-plain" onClick={() => signal(true, namesOn)}>✓ Allowed</button>
             <button type="button" className="scan-plain" onClick={() => signal(false)}>✕ Refused</button>
+            <label><input type="checkbox" checked={namesOn} onChange={(event) => switchNames(event.target.checked)} /> Say the customer&apos;s name</label>
           </div>
           {summary.manualCode && (
             <form className="scan-code" onSubmit={enterCode}>
