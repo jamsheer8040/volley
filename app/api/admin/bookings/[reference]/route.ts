@@ -1,18 +1,18 @@
 import { cancelSale, issueOrder, parseManualPayment, releaseOrder } from '../../../../../src/manual-sales.ts';
 import { checkPayment, parseReason, readOfficeBooking, resolvePayment, setTicketBlocked, ticketLink, type OfficeResult } from '../../../../../src/office.ts';
-import { asIssuer } from '../../../../../src/staff.ts';
+import { asIssuer, isAdmin } from '../../../../../src/staff.ts';
 
 type Context = { params: Promise<{ reference: string }> };
 
 export const GET = (request: Request, { params }: Context) => asIssuer(request, async (_, role) => {
-  const booking = await readOfficeBooking((await params).reference, role !== 'ADMIN');
+  const booking = await readOfficeBooking((await params).reference, !isAdmin(role));
   return booking ? Response.json({ booking }) : Response.json({ error: 'Booking not found.' }, { status: 404 });
 });
 
 export const POST = (request: Request, { params }: Context) => asIssuer(request, async (staffId, role) => {
   const { reference } = await params;
   const body = await request.json().catch(() => null) ?? {};
-  const { status, ...result } = await act(staffId, role === 'ADMIN', reference, body);
+  const { status, ...result } = await act(staffId, isAdmin(role), reference, body);
   return Response.json(result, { status });
 });
 

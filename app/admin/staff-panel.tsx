@@ -7,18 +7,20 @@ import { request, type PanelProps } from './request.ts';
 
 type Login = { email: string; password?: string };
 const api = '/api/admin/staff';
-const roles = { ADMIN: 'Admin', SCANNER: 'Gate scanner', ISSUER: 'Ticket issuer' };
+const roles = { SUPER_ADMIN: 'Super admin', ADMIN: 'Admin', SCANNER: 'Gate scanner', ISSUER: 'Ticket issuer' };
 const money = (paise: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(paise / 100);
 
 export default function StaffPanel({ busy, run, setNotice }: PanelProps) {
   const [staff, setStaff] = useState<StaffMember[]>();
   const [login, setLogin] = useState<Login>();
 
+  const [me, setMe] = useState<{ me: number; role: StaffMember['role'] }>();
   const [sales, setSales] = useState<StaffSales[]>();
 
   const load = async () => {
-    const [accounts, totals] = await Promise.all([request<{ staff: StaffMember[] }>(api), request<{ sales: StaffSales[] }>('/api/admin/sales')]);
+    const [accounts, totals] = await Promise.all([request<{ staff: StaffMember[]; me: number; role: StaffMember['role'] }>(api), request<{ sales: StaffSales[] }>('/api/admin/sales')]);
     setStaff(accounts.staff);
+    setMe(accounts);
     setSales(totals.sales);
   };
   // Right after sign-in the page is still busy, so wait for it before the first load.
@@ -41,7 +43,7 @@ export default function StaffPanel({ busy, run, setNotice }: PanelProps) {
     <section className="admin-card">
       <h2>Staff accounts</h2>
       <p>Give each person their own account, so every entry and every issued ticket shows who did it.</p>
-      <p><strong>Gate scanner</strong> checks tickets at the gate only. <strong>Ticket issuer</strong> handles WhatsApp orders and issues tickets, but cannot see online customers, cancel tickets, or change prices and settings.</p>
+      <p><strong>Gate scanner</strong> checks tickets at the gate only. <strong>Ticket issuer</strong> handles WhatsApp orders and issues tickets, but cannot see online customers, cancel tickets, or change prices and settings. <strong>Admin</strong> can do everything except manage admin accounts. Only the <strong>super admin</strong> can do that.</p>
       <form className="admin-search" onSubmit={(event) => {
         event.preventDefault();
         const form = event.currentTarget;
@@ -56,7 +58,7 @@ export default function StaffPanel({ busy, run, setNotice }: PanelProps) {
         });
       }}>
         <label>Email address for signing in<input name="email" type="email" maxLength={254} required autoComplete="off" /></label>
-        <label>Used for<select name="role" defaultValue="ISSUER"><option value="ISSUER">Ticket issuer</option><option value="SCANNER">Gate scanner</option></select></label>
+        <label>Used for<select name="role" defaultValue="ISSUER"><option value="ISSUER">Ticket issuer</option><option value="SCANNER">Gate scanner</option>{me?.role === 'SUPER_ADMIN' && <option value="ADMIN">Admin</option>}</select></label>
         <button type="submit" disabled={busy}>Create account</button>
       </form>
       {login?.password && <div className="new-login" role="status">
@@ -65,9 +67,9 @@ export default function StaffPanel({ busy, run, setNotice }: PanelProps) {
         <button type="button" onClick={() => setLogin(undefined)}>I have saved it</button>
       </div>}
       {staff && <ul className="admin-days">{staff.map((member) => <li key={member.id}>
-        <div><strong>{member.email}</strong><span>{roles[member.role]}</span></div>
+        <div><strong>{member.email}</strong><span>{roles[member.role]}{member.id === me?.me ? ' (you)' : ''}</span></div>
         <div className="admin-actions"><span className={`admin-badge ${member.active ? '' : 'is-bad'}`}>{member.active ? 'On' : 'Off'}</span>
-          {member.role !== 'ADMIN' && <>
+          {member.role !== 'SUPER_ADMIN' && (member.role !== 'ADMIN' || me?.role === 'SUPER_ADMIN') && <>
             <button type="button" disabled={busy} aria-label={`New password for ${member.email}`}
               onClick={() => change(member, 'password', `New password set for ${member.email}. They were signed out everywhere.`)}>New password</button>
             <button type="button" disabled={busy} aria-label={`Turn ${member.active ? 'off' : 'on'} ${member.email}`}

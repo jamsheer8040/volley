@@ -3,7 +3,8 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { allowAttempt } from './attempt-limit.ts';
 import { database } from './db.ts';
 
-export type StaffRole = 'ADMIN' | 'SCANNER' | 'ISSUER';
+export type StaffRole = 'SUPER_ADMIN' | 'ADMIN' | 'SCANNER' | 'ISSUER';
+export const isAdmin = (role?: StaffRole) => role === 'ADMIN' || role === 'SUPER_ADMIN';
 export interface StaffAccount extends RowDataPacket {
   id: number;
   role: StaffRole;
@@ -56,13 +57,13 @@ export async function revokeSession(request: Request) {
 export async function requireAdmin(request: Request) {
   const staff = await getStaff(request);
   if (!staff) return Response.json({ error: 'Sign in required.' }, { status: 401 });
-  if (staff.role !== 'ADMIN') return Response.json({ error: 'Admin access required.' }, { status: 403 });
+  if (!isAdmin(staff.role)) return Response.json({ error: 'Admin access required.' }, { status: 403 });
 }
 
 type Run = (staffId: number, role: StaffRole) => Promise<Response>;
-export const asAdmin = (request: Request, run: Run) => asRole(request, ['ADMIN'], run);
+export const asAdmin = (request: Request, run: Run) => asRole(request, ['SUPER_ADMIN', 'ADMIN'], run);
 // Ticket issuers handle orders and manual sales. Everything else in the office needs an admin.
-export const asIssuer = (request: Request, run: Run) => asRole(request, ['ADMIN', 'ISSUER'], run);
+export const asIssuer = (request: Request, run: Run) => asRole(request, ['SUPER_ADMIN', 'ADMIN', 'ISSUER'], run);
 
 // Checks the origin for changes and the role for everything, then runs the action.
 async function asRole(request: Request, roles: StaffRole[], run: Run) {
@@ -70,7 +71,7 @@ async function asRole(request: Request, roles: StaffRole[], run: Run) {
   if (request.method !== 'GET' && !sameOrigin(request)) return refuse('Invalid origin.', 403);
   const staff = await getStaff(request);
   if (!staff) return refuse('Sign in required.', 401);
-  if (!roles.includes(staff.role)) return refuse(roles.length > 1 ? 'This account cannot issue tickets.' : 'Admin access required.', 403);
+  if (!roles.includes(staff.role)) return refuse(roles.includes('ISSUER') ? 'This account cannot issue tickets.' : 'Admin access required.', 403);
   const response = await run(staff.id, staff.role);
   response.headers.set('Cache-Control', 'private, no-store');
   return response;

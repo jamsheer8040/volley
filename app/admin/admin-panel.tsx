@@ -13,7 +13,8 @@ type MatchDay = { date: string; gateOpen: string | null; gateClose: string | nul
 type SeasonRow = { category: Category; pricePaise: number; salesOpen: number | boolean };
 type DailyRow = SeasonRow & { date: string; capacity: number; printedReserved: number };
 type AdminData = { tournament: Tournament | null; days: MatchDay[]; daily: DailyRow[]; season: SeasonRow[]; manualCode: boolean };
-type Role = 'ADMIN' | 'SCANNER' | 'ISSUER';
+type Role = 'SUPER_ADMIN' | 'ADMIN' | 'SCANNER' | 'ISSUER';
+const isAdmin = (role?: Role) => role === 'ADMIN' || role === 'SUPER_ADMIN';
 const staffApi = '/api/staff/session';
 const adminApi = '/api/admin';
 const tabs = { bookings: 'Bookings', issue: 'Issue tickets', staff: 'Staff accounts', payments: 'Payment settings', setup: 'Tournament setup' };
@@ -83,7 +84,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
     request<{ role: Role }>(staffApi).then(async ({ role: staffRole }) => {
       if (!active) return;
       setRole(staffRole);
-      if (staffRole === 'ADMIN') {
+      if (isAdmin(staffRole)) {
         const current = await loadAdmin();
         if (active) setData(current);
       }
@@ -136,7 +137,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
     </nav>
   );
   const sales = <>
-    {tab === 'bookings' && <BookingsPanel busy={busy} run={run} setNotice={setNotice} admin={role === 'ADMIN'} initial={opened} />}
+    {tab === 'bookings' && <BookingsPanel busy={busy} run={run} setNotice={setNotice} admin={isAdmin(role)} initial={opened} />}
     {tab === 'issue' && <IssuePanel busy={busy} run={run} onIssued={(reference) => show('bookings', reference)} />}
   </>;
 
@@ -164,7 +165,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
               email: form.get('email'), password: form.get('password'),
             });
             setRole(staffRole);
-            if (staffRole === 'ADMIN') setData(await loadAdmin());
+            if (isAdmin(staffRole)) setData(await loadAdmin());
           })}>
             <fieldset disabled={busy}>
               <label>Email address<input name="email" type="email" autoComplete="username" required /></label>
@@ -173,7 +174,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
             </fieldset>
           </form>
         </Panel>
-      ) : role === 'ISSUER' ? <>{tabBar(['bookings', 'issue'])}{sales}</> : role !== 'ADMIN' ? (
+      ) : role === 'ISSUER' ? <>{tabBar(['bookings', 'issue'])}{sales}</> : !isAdmin(role) ? (
         <Panel title="Admin account required"><p>This account has scanner access. Sign out and use a tournament admin account.</p></Panel>
       ) : !data ? (
         <Panel title="Tournament settings"><button type="button" disabled={busy} onClick={() => void run(async () => setData(await loadAdmin()))}>Load settings</button></Panel>

@@ -500,7 +500,8 @@ test('scanner accounts are created with a one-time password and lose access at o
   assert.equal(await getStaff(next), undefined);
   await updateStaff(1, id, 'on');
   assert.equal(await getStaff(next), undefined);
-  assert.equal((await updateStaff(1, 1, 'off')).status, 404);
+  assert.equal((await updateStaff(1, 1, 'off')).status, 403);
+  assert.equal((await updateStaff(1, 999999, 'off')).status, 404);
   const log = JSON.stringify(await history());
   assert.ok(!log.includes(created.password!) && !log.includes(changed.password!));
 });
@@ -675,7 +676,32 @@ test('ticket issuers handle manual orders only', { skip }, async () => {
   assert.equal((await gateRoute(await asStaff(issuer, { method: 'QR', value: 'x', requestId: randomUUID() }))).status, 403);
   assert.equal((await settingsChange(await asStaff(1, settings))).status, 200);
   assert.equal((await readPaymentSettings())!.mode, 'ONLINE');
-  assert.equal((await createStaff(1, 'boss@example.test', 'ADMIN')).status, 400);
+  assert.equal((await staffCreate(await asStaff(issuer, { email: 'boss@example.test', role: 'ADMIN' }))).status, 403);
+  assert.equal((await staffChange(await asStaff(issuer, { id: 1, change: 'password' }))).status, 403);
+  assert.equal((await createStaff(1, 'boss@example.test', 'OWNER')).status, 400);
+});
+
+test('only the super admin manages admins, and nobody changes the super admin', { skip }, async () => {
+  assert.equal((await createStaff(1, 'second@example.test', 'ADMIN')).status, 403);
+  await database().query("UPDATE staff SET role = 'SUPER_ADMIN' WHERE id = 1");
+  try {
+    for (const name of ['second', 'third']) assert.equal((await createStaff(1, name + '@example.test', 'ADMIN')).status, 201);
+    const [second, third] = (await listStaff()).filter(({ role }) => role === 'ADMIN');
+    for (const call of [staffRoute, settingsRoute, salesRoute, exportRoute]) {
+      assert.equal((await call(await asStaff(1))).status, 200);
+      assert.equal((await call(await asStaff(second.id))).status, 200);
+    }
+    assert.equal((await searchRoute(await asStaff(1, { search: '' }))).status, 200);
+    for (const id of [1, second.id, third.id]) assert.equal((await staffChange(await asStaff(second.id, { id, change: 'off' }))).status, 403);
+    assert.equal((await createStaff(second.id, 'fourth@example.test', 'ADMIN')).status, 403);
+    assert.equal((await createStaff(second.id, 'gate9@example.test', 'SCANNER')).status, 201);
+    assert.equal((await createStaff(1, 'boss@example.test', 'SUPER_ADMIN')).status, 400);
+    assert.equal((await updateStaff(1, 1, 'off')).status, 403);
+    const session = await asStaff(second.id);
+    assert.equal((await updateStaff(1, second.id, 'off')).status, 200);
+    assert.equal((await staffRoute(session)).status, 401);
+    assert.equal((await createStaff(second.id, 'gate10@example.test', 'SCANNER')).status, 403);
+  } finally { await database().query("UPDATE staff SET role = 'ADMIN' WHERE id = 1"); }
 });
 
 test('payment settings need a usable WhatsApp number and UPI ID', () => {

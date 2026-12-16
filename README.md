@@ -8,7 +8,7 @@ Requires Node.js 24 and MySQL 8. Use an existing development database or start t
 
 1. Copy `.env.example` to `.env.local`. Set the database connection and application origin for your local environment. Set `APP_SECRET` to at least 32 random characters. It creates the private booking links, so changing it later breaks links and tickets already sent.
 2. Run `npm ci` and `npm run db:migrate`.
-3. Use `npm run staff:create -- email@example.com ADMIN` to create the first administrator. Pass a 12–128 character password on stdin from a secure prompt or password manager. Use `SCANNER` for gate staff and `ISSUER` for people who issue tickets.
+3. Use `npm run staff:create -- email@example.com SUPER_ADMIN` to create the super admin, who adds the other admins in `/admin`. Pass a 12–128 character password on stdin from a secure prompt or password manager. Use `SCANNER` for gate staff and `ISSUER` for people who issue tickets.
 4. Run `npm run dev` and check `http://localhost:3000/api/health`.
 
 ## Foundation API
@@ -160,9 +160,10 @@ email or mobile, and can list only the WhatsApp orders to check or the payment p
 | Check with Razorpay | Reads the latest payment status for the booking. |
 | Download bookings (CSV) | Exports paid bookings and payment problems. It contains customer contact details, so store it safely. |
 
-**Staff accounts** creates gate scanner and ticket issuer accounts with a generated password that is shown
-once. A new password or turning an account off signs it out everywhere at once. Admin
-accounts are still created with `npm run staff:create`.
+**Staff accounts** creates admin, gate scanner and ticket issuer accounts with a generated password that is shown
+once. A new password or turning an account off signs it out everywhere at once. Only the
+super admin can add, reset or turn off admins. Nobody can change the super admin here. That
+account is created with `npm run staff:create`.
 
 Link, block, settle, export and account actions are recorded in `audit_log`, without
 links, ticket codes or passwords.
