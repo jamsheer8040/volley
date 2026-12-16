@@ -43,7 +43,7 @@ export default function StaffPanel({ busy, run, setNotice }: PanelProps) {
     <section className="admin-card">
       <h2>Staff accounts</h2>
       <p>Give each person their own account, so every entry and every issued ticket shows who did it.</p>
-      <p><strong>Gate scanner</strong> checks tickets at the gate only. <strong>Ticket issuer</strong> handles WhatsApp orders and issues tickets, but cannot see online customers, cancel tickets, or change prices and settings. <strong>Admin</strong> can do everything except manage admin accounts. Only the <strong>super admin</strong> can do that.</p>
+      <p><strong>Gate scanner</strong> checks tickets at the gate only. <strong>Ticket issuer</strong> issues tickets after a payment is confirmed, but cannot see online customers, cancel tickets, or change prices and settings. <strong>Admin</strong> can do everything except manage admin accounts. Only the <strong>super admin</strong> can do that.</p>
       <form className="admin-search" onSubmit={(event) => {
         event.preventDefault();
         const form = event.currentTarget;

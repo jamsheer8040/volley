@@ -1,11 +1,4 @@
-import { createHash, createHmac, randomInt } from 'node:crypto';
-
-// Leaves out characters that are easy to misread: O, 0, I, 1 and L.
-export const readableAlphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
-
-export function newReference() {
-  return 'SV' + Array.from({ length: 8 }, () => readableAlphabet[randomInt(readableAlphabet.length)]).join('');
-}
+import { createHash, createHmac } from 'node:crypto';
 
 export function hasAppSecret() {
   return (process.env.APP_SECRET?.length ?? 0) >= 32;

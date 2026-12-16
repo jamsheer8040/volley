@@ -35,7 +35,7 @@ export default function IssuePanel({ busy, run, onIssued }: Omit<PanelProps, 'se
     if (!open) return;
     const form = new FormData(event.currentTarget);
     const sale = {
-      type, category, quantity, date: type === 'daily' ? day.date : null, payment: paymentFrom(form),
+      type, category, quantity, date: type === 'daily' ? day.date : null, payment: paymentFrom(form), order: form.get('order'),
       guest: {
         name: form.get('name'), mobile: form.get('mobile'), email: form.get('email'), expectedPricePaise: offer.pricePaise,
         expectedDates: type === 'daily' ? [day.date] : days.map((item) => item.date),
@@ -58,13 +58,14 @@ export default function IssuePanel({ busy, run, onIssued }: Omit<PanelProps, 'se
   return (
     <section className="admin-card">
       <h2>Issue tickets</h2>
-      <p>Use this when someone paid the organizer directly. For a WhatsApp order from the website, open the order in the list instead. Your account is saved with every ticket you issue.</p>
+      <p>Use this for WhatsApp orders and for anyone who paid the organizer directly. Your account is saved with every ticket you issue.</p>
       {catalog && !days.length && <p>No match days are on sale.</p>}
       {days.length > 0 && <form className="admin-form" onSubmit={issue}><fieldset disabled={busy}>
         <div className="admin-cols">
           <label>Customer name<input name="name" maxLength={120} required autoComplete="off" /></label>
-          <label>Mobile number<input name="mobile" type="tel" maxLength={30} required autoComplete="off" /></label>
+          <label>WhatsApp number<input name="mobile" type="tel" maxLength={30} required autoComplete="off" /></label>
           <label>Email (optional)<input name="email" type="email" maxLength={254} autoComplete="off" /></label>
+          <label>Order reference from WhatsApp (optional)<input name="order" maxLength={12} placeholder="SV…" autoComplete="off" /></label>
         </div>
         <div className="admin-cols">
           <label>Ticket type<select value={type} onChange={(event) => setType(event.target.value as typeof type)}>

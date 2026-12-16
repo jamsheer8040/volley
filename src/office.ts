@@ -7,6 +7,7 @@ import { database, inTransaction } from './db.ts';
 import type { Category } from './inventory.ts';
 import { reconcileOrder } from './payments.ts';
 import { razorpayReady } from './razorpay.ts';
+import { isReference } from './reference.ts';
 
 export type BookingSummary = {
   reference: string; status: BookingStatus; name: string; email: string; mobile: string; category: Category;
@@ -23,10 +24,9 @@ export type BookingDetail = BookingSummary & {
   history: { action: string; at: string; staff: string; ticket: number | null; reason: string | null }[];
 };
 
-export type BookingFilter = 'all' | 'orders' | 'problems';
+export type BookingFilter = 'all' | 'problems';
 export const searchLimit = 50;
 const utc = (value: string) => value.replace(' ', 'T') + 'Z';
-const isReference = (value: string) => /^SV[2-9A-HJKMNP-Z]{8}$/.test(value);
 
 const summary = `
   SELECT b.hold_id AS holdId, b.gateway_order_id AS orderId, b.reference, b.amount_paise AS amountPaise,
@@ -46,7 +46,7 @@ const toSummary = (row: SummaryRow): BookingSummary => ({
   problems: Number(row.problems), test: Boolean(row.test), channel: row.channel,
 });
 
-// Ticket issuers only see WhatsApp orders and tickets sold by staff, not online customers.
+// Ticket issuers only see tickets issued by staff, not online customers.
 const manualOnly = "AND b.channel <> 'ONLINE'";
 
 // Searches a reference, ticket number, name, email or mobile. No search text lists the latest bookings.
@@ -65,16 +65,13 @@ export async function findBookings(search: string, filter: BookingFilter, issuer
   }
   const [rows] = await database().execute<SummaryRow[]>(`
     SELECT * FROM (${summary} ${issuer ? manualOnly : ''} ${conditions.length ? `AND (${conditions.join(' OR ')})` : ''}) AS found
-    ${{ all: '', problems: 'WHERE problems > 0', orders: "WHERE channel = 'WHATSAPP' AND status = 'PENDING_PAYMENT'" }[filter]} ORDER BY createdAt DESC LIMIT ${searchLimit + 1}
+    ${filter === 'problems' ? 'WHERE problems > 0' : ''} ORDER BY createdAt DESC LIMIT ${searchLimit + 1}
   `, values);
   const [[{ problems }]] = await database().query<(RowDataPacket & { problems: number })[]>(`
     SELECT COUNT(DISTINCT p.hold_id) AS problems FROM payments AS p JOIN checkout_holds AS ch ON ch.id = p.hold_id
     JOIN tournaments AS t ON t.id = ch.tournament_id WHERE t.active_slot = 1 AND p.issue IS NOT NULL AND p.resolved_at IS NULL
   `);
-  const [[{ orders }]] = await database().query<(RowDataPacket & { orders: number })[]>(
-    `SELECT COUNT(*) AS orders FROM (${summary} AND b.channel = 'WHATSAPP') AS found WHERE status = 'PENDING_PAYMENT'`,
-  );
-  return { bookings: rows.slice(0, searchLimit).map(toSummary), more: rows.length > searchLimit, problems, orders };
+  return { bookings: rows.slice(0, searchLimit).map(toSummary), more: rows.length > searchLimit, problems };
 }
 
 async function findOne(reference: string, issuer = false) {

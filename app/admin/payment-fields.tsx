@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 
-// How the organizer received the money. Used for WhatsApp orders and for tickets sold directly.
+// How the organizer received the money.
 export default function PaymentFields({ totalPaise }: { totalPaise: number }) {
   const [method, setMethod] = useState('upi');
   return (

@@ -4,7 +4,7 @@ import { recordAudit } from './audit.ts';
 import { placeHold, type HoldRequest } from './checkout-holds.ts';
 import { database, withActiveTournamentLock, type ActiveTournament } from './db.ts';
 import type { GuestCheckout } from './guest-checkout.ts';
-import { issueTicket, lateIssue, lockBooking } from './payments.ts';
+import { issueTicket, lockBooking } from './payments.ts';
 
 export type ManualMethod = 'cash' | 'upi' | 'bank';
 export type ManualPayment = { method: ManualMethod; reference: string | null; amountPaise: number };
@@ -39,47 +39,28 @@ export function parseManualPayment(body: Record<string, unknown>): { payment: Ma
   return { payment: { method, reference, amountPaise } };
 }
 
-async function settle(connection: PoolConnection, tournament: ActiveTournament, holdId: string, staffId: number, payment: ManualPayment) {
-  const booking = await lockBooking(connection, holdId, tournament.id);
-  if (!booking || booking.channel === 'ONLINE') throw new Refused('Order not found.', 404);
-  if (booking.status !== 'PENDING_PAYMENT') {
-    throw new Refused(booking.status === 'PAID' ? 'Tickets were already issued for this order.' : 'This order was cancelled.');
-  }
-  if (payment.amountPaise !== Number(booking.amountPaise)) throw new Refused(`The amount received must be exactly ₹${Number(booking.amountPaise) / 100}.`);
+async function settle(connection: PoolConnection, holdId: string, totalPaise: number, quantity: number, staffId: number, payment: ManualPayment) {
+  if (payment.amountPaise !== totalPaise) throw new Refused(`The amount received must be exactly ₹${totalPaise / 100}.`);
   if (payment.reference) {
     const [[used]] = await connection.execute<RowDataPacket[]>(
       'SELECT b.reference FROM payments AS p JOIN bookings AS b ON b.hold_id = p.hold_id WHERE p.active_reference = ?', [payment.reference],
     );
     if (used) throw new Refused(`This payment reference was already used for booking ${used.reference}.`);
   }
-  if (!booking.holdActive) {
-    const issue = await lateIssue(connection, holdId, booking, tournament.timeZone);
-    if (issue) throw new Refused(issue === 'SOLD_OUT' ? 'This order expired and there are not enough places left.' : 'This order expired and a match day on it is no longer on sale.');
-  }
   const id = 'manual_' + randomUUID().replaceAll('-', '');
   await connection.execute(`
     INSERT INTO payments (id, hold_id, amount_paise, currency, status, method, provider_created_at, recorded_at, recorded_by, bank_reference, active_reference)
-    VALUES (?, ?, ?, ?, 'captured', ?, UTC_TIMESTAMP(), UTC_TIMESTAMP(3), ?, ?, ?)
-  `, [id, holdId, payment.amountPaise, booking.currency, payment.method, staffId, payment.reference, payment.reference]);
+    VALUES (?, ?, ?, 'INR', 'captured', ?, UTC_TIMESTAMP(), UTC_TIMESTAMP(3), ?, ?, ?)
+  `, [id, holdId, payment.amountPaise, payment.method, staffId, payment.reference, payment.reference]);
   await connection.execute("UPDATE bookings SET status = 'PAID', paid_at = UTC_TIMESTAMP(3), fulfilled_payment_id = ? WHERE hold_id = ?", [id, holdId]);
-  for (let sequence = 1; sequence <= booking.quantity; sequence++) await issueTicket(connection, holdId, sequence);
+  for (let sequence = 1; sequence <= quantity; sequence++) await issueTicket(connection, holdId, sequence);
   await recordAudit(connection, staffId, 'tickets_issued', { payment: id, method: payment.method }, holdId);
 }
 
-async function findHold(connection: PoolConnection, reference: string) {
-  const [[row]] = await connection.execute<(RowDataPacket & { holdId: string })[]>('SELECT hold_id AS holdId FROM bookings WHERE reference = ? FOR UPDATE', [reference]);
-  if (!row) throw new Refused('Order not found.', 404);
-  return row.holdId;
-}
-
-// Staff confirmed the money for a WhatsApp order.
-export const issueOrder = (staffId: number, reference: string, payment: ManualPayment) => sale(async (connection, tournament) => {
-  await settle(connection, tournament, await findHold(connection, reference), staffId, payment);
-  return { status: 200, reference };
-});
-
 // The customer paid the organizer directly, so the booking, payment and tickets are made together.
-export const sellTickets = (staffId: number, request: HoldRequest, guest: GuestCheckout, payment: ManualPayment) => sale(async (connection, tournament) => {
+// order is the reference from a WhatsApp order. It becomes the booking reference, so the same order
+// cannot be issued twice.
+export const sellTickets = (staffId: number, request: HoldRequest, guest: GuestCheckout, payment: ManualPayment, order?: string) => sale(async (connection, tournament) => {
   // A lost reply makes the form send the same sale again.
   const [[earlier]] = await connection.execute<RowDataPacket[]>(`
     SELECT b.reference, b.channel, p.recorded_by AS staffId FROM bookings AS b LEFT JOIN payments AS p ON p.id = b.fulfilled_payment_id WHERE b.hold_id = ?
@@ -88,26 +69,25 @@ export const sellTickets = (staffId: number, request: HoldRequest, guest: GuestC
     if (earlier.channel === 'OFFICE' && earlier.staffId === staffId) return { status: 200, reference: earlier.reference };
     throw new Refused('This sale was already saved.');
   }
-  const placed = await placeHold(connection, tournament, request, guest, 'OFFICE');
+  if (order) {
+    const [[taken]] = await connection.execute<RowDataPacket[]>('SELECT status FROM bookings WHERE reference = ?', [order]);
+    if (taken) {
+      throw new Refused(taken.status === 'CANCELLED' ? `Order ${order} was issued and cancelled before. Leave the order reference empty to issue new tickets.`
+        : `Tickets were already issued for order ${order}. Search for it in Bookings.`);
+    }
+  }
+  const placed = await placeHold(connection, tournament, request, guest, 'OFFICE', order);
   if (!('hold' in placed) || !placed.hold) throw new Refused(('error' in placed && placed.error) || 'The tickets could not be reserved.', placed.status);
-  await settle(connection, tournament, request.id, staffId, payment);
+  await settle(connection, request.id, placed.hold.totalPaise, request.quantity, staffId, payment);
   return { status: 201, reference: placed.hold.reference };
 });
 
-// Puts the places of an unpaid WhatsApp order back on sale.
-export const releaseOrder = (staffId: number, reference: string, reason: string) => sale(async (connection, tournament) => {
-  const holdId = await findHold(connection, reference);
-  const booking = await lockBooking(connection, holdId, tournament.id);
-  if (booking?.channel !== 'WHATSAPP') throw new Refused('Order not found.', 404);
-  if (booking.status !== 'PENDING_PAYMENT') throw new Refused('Only an unpaid order can be released.');
-  await close(connection, holdId);
-  await recordAudit(connection, staffId, 'order_released', { reason }, holdId);
-  return { status: 200, reference };
-});
 
 // Undoes a manual sale completely. Any refund is made outside this app.
 export const cancelSale = (staffId: number, reference: string, reason: string) => sale(async (connection, tournament) => {
-  const holdId = await findHold(connection, reference);
+  const [[found]] = await connection.execute<(RowDataPacket & { holdId: string })[]>('SELECT hold_id AS holdId FROM bookings WHERE reference = ?', [reference]);
+  if (!found) throw new Refused('Booking not found.', 404);
+  const { holdId } = found;
   const booking = await lockBooking(connection, holdId, tournament.id);
   if (!booking || booking.channel === 'ONLINE') throw new Refused('Only manually issued tickets can be cancelled here.');
   if (booking.status !== 'PAID') throw new Refused('This booking has no issued tickets to cancel.');
@@ -118,15 +98,11 @@ export const cancelSale = (staffId: number, reference: string, reason: string) =
   );
   if (used) throw new Refused('A ticket from this booking was already used at the gate. Block the remaining tickets instead.');
   await connection.execute('UPDATE payments SET active_reference = NULL WHERE hold_id = ?', [holdId]);
-  await close(connection, holdId);
+  await connection.execute("UPDATE bookings SET status = 'CANCELLED' WHERE hold_id = ?", [holdId]);
+  await connection.execute('UPDATE checkout_holds SET expires_at = UTC_TIMESTAMP(3) WHERE id = ?', [holdId]);
   await recordAudit(connection, staffId, 'sale_cancelled', { reason }, holdId);
   return { status: 200, reference };
 });
-
-async function close(connection: PoolConnection, holdId: string) {
-  await connection.execute("UPDATE bookings SET status = 'CANCELLED' WHERE hold_id = ?", [holdId]);
-  await connection.execute('UPDATE checkout_holds SET expires_at = UTC_TIMESTAMP(3) WHERE id = ?', [holdId]);
-}
 
 export type StaffSales = { staff: string; bookings: number; tickets: number; cashPaise: number; upiPaise: number; bankPaise: number; cancelled: number; cancelledPaise: number };
 

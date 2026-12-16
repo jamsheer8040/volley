@@ -2,8 +2,9 @@ import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { claimedQuantity, withActiveTournamentLock, type ActiveTournament } from './db.ts';
 import { dailyAvailability, seasonAvailability, type Category, type DayInventory, type SeasonProduct } from './inventory.ts';
 import { eligibleSeasonDates, type AdmissionDay } from './schedule.ts';
-import { holdExpiration, holdMinutes, orderHoldMinutes, orderTicketLimit } from './hold-rules.ts';
-import { bookingToken, newReference, tokenHash } from './booking-keys.ts';
+import { holdExpiration } from './hold-rules.ts';
+import { bookingToken, tokenHash } from './booking-keys.ts';
+import { newReference } from './reference.ts';
 import { matchesGuestQuote, type GuestCheckout } from './guest-checkout.ts';
 
 export type HoldRequest = {
@@ -18,7 +19,7 @@ type HoldRow = RowDataPacket & {
   quantity: number; unitPricePaise: number; requestedDate: string | null; expiresAt: string;
   reference: string; channel: Channel;
 };
-export type Channel = 'ONLINE' | 'WHATSAPP' | 'OFFICE';
+export type Channel = 'ONLINE' | 'OFFICE';
 
 const asUtc = (value: string) => new Date(value.replace(' ', 'T') + 'Z');
 const sqlDateTime = (value: Date) => value.toISOString().slice(0, -1).replace('T', ' ');
@@ -31,12 +32,16 @@ function holdSummary(hold: Pick<HoldRow, 'id' | 'quantity' | 'unitPricePaise' | 
 }
 
 export async function createHold(request: HoldRequest, guest: GuestCheckout) {
-  return await withActiveTournamentLock((connection, tournament) => placeHold(connection, tournament, request, guest, tournament.mode))
+  return await withActiveTournamentLock(async (connection, tournament) => tournament.mode === 'ONLINE'
+    ? await placeHold(connection, tournament, request, guest, 'ONLINE')
+    // A page that was opened before the setting changed.
+    : { status: 409, error: 'Tickets are now ordered on WhatsApp. Please refresh the page.' })
     ?? { status: 409, error: 'There is no active tournament.' };
 }
 
 // Runs inside withActiveTournamentLock, so nothing else can take places at the same time.
-export async function placeHold(connection: PoolConnection, tournament: ActiveTournament, request: HoldRequest, guest: GuestCheckout, channel: Channel) {
+export async function placeHold(connection: PoolConnection, tournament: ActiveTournament, request: HoldRequest, guest: GuestCheckout,
+  channel: Channel, reference = newReference()) {
   const [[clock]] = await connection.query<(RowDataPacket & { currentUtc: string })[]>('SELECT UTC_TIMESTAMP(3) AS currentUtc');
   const now = asUtc(clock.currentUtc);
   const [[previous]] = await connection.execute<HoldRow[]>(`
@@ -68,17 +73,6 @@ export async function placeHold(connection: PoolConnection, tournament: ActiveTo
       return { status: 409, error: 'This reservation key is already in use.' };
     }
     return { status: 200, hold: holdSummary(previous, expiresAt, dates) };
-  }
-
-  if (channel === 'WHATSAPP') {
-    if (request.quantity > orderTicketLimit) return { status: 409, error: `You can order up to ${orderTicketLimit} tickets at a time.` };
-    // Compare the last ten digits, because the country code is optional.
-    const [[open]] = await connection.execute<RowDataPacket[]>(`
-      SELECT 1 FROM bookings AS b JOIN checkout_holds AS ch ON ch.id = b.hold_id JOIN checkout_guests AS cg ON cg.hold_id = b.hold_id
-      WHERE ch.tournament_id = ? AND ch.expires_at > UTC_TIMESTAMP(3) AND b.status = 'PENDING_PAYMENT' AND b.channel = 'WHATSAPP'
-        AND RIGHT(cg.mobile, 10) = ? LIMIT 1
-    `, [tournament.id, guest.mobile.slice(-10)]);
-    if (open) return { status: 409, error: 'This mobile number already has an order waiting for payment. Complete that order first, or ask the organizer to release it.' };
   }
 
   const [days] = await connection.execute<MatchDay[]>(`
@@ -117,7 +111,7 @@ export async function placeHold(connection: PoolConnection, tournament: ActiveTo
     return { status: 409, error: 'The ticket price or covered dates changed. Refresh availability and review your selection.' };
   }
 
-  const expiresAt = holdExpiration(covered, now, tournament.timeZone, channel === 'WHATSAPP' ? orderHoldMinutes : holdMinutes);
+  const expiresAt = holdExpiration(covered, now, tournament.timeZone);
   await connection.execute(`
     INSERT INTO checkout_holds (id, tournament_id, category, ticket_type, quantity, unit_price_paise, requested_date, expires_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -129,7 +123,6 @@ export async function placeHold(connection: PoolConnection, tournament: ActiveTo
     INSERT INTO checkout_guests (hold_id, name, mobile, email, policy_version, accepted_at)
     VALUES (?, ?, ?, ?, ?, ?)
   `, [request.id, guest.name, guest.mobile, guest.email, guest.policyVersion, sqlDateTime(now)]);
-  const reference = newReference();
   await connection.execute(`
     INSERT INTO bookings (hold_id, reference, access_hash, amount_paise, created_at, channel) VALUES (?, ?, ?, ?, ?, ?)
   `, [request.id, reference, tokenHash(bookingToken(request.id)), request.quantity * offer.pricePaise, sqlDateTime(now), channel]);

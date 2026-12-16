@@ -62,7 +62,7 @@ export async function requireAdmin(request: Request) {
 
 type Run = (staffId: number, role: StaffRole) => Promise<Response>;
 export const asAdmin = (request: Request, run: Run) => asRole(request, ['SUPER_ADMIN', 'ADMIN'], run);
-// Ticket issuers handle orders and manual sales. Everything else in the office needs an admin.
+// Ticket issuers make manual sales. Everything else in the office needs an admin.
 export const asIssuer = (request: Request, run: Run) => asRole(request, ['SUPER_ADMIN', 'ADMIN', 'ISSUER'], run);
 
 // Checks the origin for changes and the role for everything, then runs the action.

@@ -5,6 +5,6 @@ import { asIssuer, isAdmin } from '../../../../src/staff.ts';
 export const POST = (request: Request) => asIssuer(request, async (_, role) => {
   const { search = '', filter = 'all' } = await request.json().catch(() => null) ?? {};
   if (typeof search !== 'string' || search.length > 254) return Response.json({ error: 'Enter a shorter search.' }, { status: 400 });
-  if (filter !== 'all' && filter !== 'orders' && filter !== 'problems') return Response.json({ error: 'Unknown filter.' }, { status: 400 });
+  if (filter !== 'all' && filter !== 'problems') return Response.json({ error: 'Unknown filter.' }, { status: 400 });
   return Response.json(await findBookings(search, filter, !isAdmin(role)));
 });

@@ -3,14 +3,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { BookingDetail, BookingFilter, BookingSummary } from '../../src/office.ts';
 import { whatsappLink } from '../../src/whatsapp.ts';
-import PaymentFields, { paymentFrom } from './payment-fields';
 import { formatDate, request, type PanelProps } from './request.ts';
 
-type Found = { bookings: BookingSummary[]; more: boolean; problems: number; orders: number };
+type Found = { bookings: BookingSummary[]; more: boolean; problems: number };
 const api = '/api/admin/bookings';
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 const statuses = { PAID: 'Paid', PENDING_PAYMENT: 'Waiting for payment', PAYMENT_EXCEPTION: 'No tickets issued', EXPIRED: 'Expired, not paid', CANCELLED: 'Cancelled' };
-const channels = { ONLINE: 'Website, online payment', WHATSAPP: 'WhatsApp order', OFFICE: 'Issued by staff' };
+const channels = { ONLINE: 'Website, online payment', OFFICE: 'Issued by staff' };
 const methods: Record<string, string> = { cash: 'Cash', upi: 'UPI', bank: 'Bank transfer' };
 const issues: Record<string, string> = {
   AMOUNT_MISMATCH: 'The amount paid does not match the booking. No tickets were issued for it.',
@@ -21,7 +20,7 @@ const issues: Record<string, string> = {
 const actions: Record<string, string> = {
   ticket_link_opened: 'Opened the ticket link to send', ticket_blocked: 'Blocked', ticket_unblocked: 'Unblocked',
   payment_problem_settled: 'Settled a payment problem', tickets_issued: 'Confirmed payment and issued the tickets',
-  order_released: 'Released the order', sale_cancelled: 'Cancelled the booking',
+  sale_cancelled: 'Cancelled the booking',
 };
 const product = ({ quantity, category, type }: BookingSummary) => `${quantity} × ${category} ${type === 'daily' ? 'daily ticket' : 'season pass'}`;
 const ticketNumber = (reference: string, sequence: number) => `${reference}-${String(sequence).padStart(2, '0')}`;
@@ -42,7 +41,7 @@ function ReasonForm({ label, button, busy, onSubmit }: { label: string; button: 
   );
 }
 
-// Admins get every booking and tool. Ticket issuers get manual orders only. "initial" opens one booking straight away.
+// Admins get every booking and tool. Ticket issuers get tickets issued by staff only. "initial" opens one booking straight away.
 export default function BookingsPanel({ busy, run, setNotice, admin, initial }: PanelProps & { admin: boolean; initial?: string }) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<BookingFilter>('all');
@@ -72,24 +71,23 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
   if (!booking) {
     return (
       <section className="admin-card">
-        <h2>{admin ? 'Bookings' : 'Orders and issued tickets'}</h2>
+        <h2>{admin ? 'Bookings' : 'Issued tickets'}</h2>
         <form className="admin-search" role="search" onSubmit={(event) => { event.preventDefault(); void run(() => find(filter)); }}>
           <label>Reference, ticket number, name, email or mobile
             <input type="search" maxLength={254} value={search} onChange={(event) => setSearch(event.target.value)} /></label>
           <button type="submit" disabled={busy}>Search</button>
         </form>
         <div className="admin-actions">
-          <label>Show<select value={filter} disabled={busy} onChange={(event) => { const next = event.target.value as BookingFilter; void run(() => find(next)); }}>
-            <option value="all">{admin ? 'All bookings' : 'All orders'}</option>
-            <option value="orders">WhatsApp orders to check{found ? ` (${found.orders})` : ''}</option>
-            {admin && <option value="problems">Payment problems to settle{found ? ` (${found.problems})` : ''}</option>}
-          </select></label>
+          {admin && <label>Show<select value={filter} disabled={busy} onChange={(event) => { const next = event.target.value as BookingFilter; void run(() => find(next)); }}>
+            <option value="all">All bookings</option>
+            <option value="problems">Payment problems to settle{found ? ` (${found.problems})` : ''}</option>
+          </select></label>}
           {admin && <a className="admin-link" href={api + '/export'} download>Download bookings (CSV)</a>}
         </div>
         {found && (found.bookings.length ? <ul className="booking-list">
           {found.bookings.map((row) => <li key={row.reference}>
             <button type="button" disabled={busy} onClick={() => void run(async () => { clearLink(); await open(row.reference); })}>
-              <span><strong>{row.name}</strong><small>{row.reference} · {row.mobile}{{ ONLINE: '', WHATSAPP: ' · WhatsApp', OFFICE: ' · Staff' }[row.channel]}</small></span>
+              <span><strong>{row.name}</strong><small>{row.reference} · {row.mobile}{row.channel === 'OFFICE' ? ' · Issued by staff' : ''}</small></span>
               <span>{product(row)}<small>{money.format(row.amountPaise / 100)}{row.test ? ' · test' : ''}</small></span>
               <span className={`admin-badge ${row.problems ? 'is-bad' : ''}`}>{row.problems ? 'Payment problem' : statuses[row.status]}</span>
             </button>
@@ -106,7 +104,6 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
     setNotice(message);
     await open(booking.reference);
   });
-  const waiting = booking.channel === 'WHATSAPP' && (booking.status === 'PENDING_PAYMENT' || booking.status === 'EXPIRED');
   const valid = booking.tickets.filter(({ status }) => status === 'VALID').length;
   const refunded = valid > 0 && booking.payments.some(({ status, issue }) => status === 'refunded' && !issue);
   const message = `Hello ${booking.name}, here are your volleyball tickets for booking ${booking.reference}. Keep this link private: ${link}`;
@@ -125,24 +122,6 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
         <div><dt>Booked</dt><dd>{time(booking.createdAt)}</dd></div>
         <div><dt>Came through</dt><dd>{channels[booking.channel]}</dd></div>
       </dl>
-
-      {waiting && <div className="admin-block">
-        <h3>Issue the tickets</h3>
-        <p>{booking.status === 'EXPIRED' ? 'This order expired, so its places went back on sale. You can still issue it if enough places are left.' : `The places are held until ${time(booking.expiresAt)}.`}</p>
-        <p>Check that the money arrived in your own bank or UPI app. Do not rely on a screenshot from the customer.</p>
-        <form className="admin-form" onSubmit={(event) => {
-          event.preventDefault();
-          act({ action: 'issue', ...paymentFrom(new FormData(event.currentTarget)) }, 'Tickets issued. Now send the customer their ticket link.');
-        }}><fieldset disabled={busy}>
-          <PaymentFields totalPaise={booking.amountPaise} />
-          <button type="submit">Issue {booking.quantity} {booking.quantity === 1 ? 'ticket' : 'tickets'}</button>
-        </fieldset></form>
-        <div className="admin-links">
-          <a href={whatsappLink(booking.mobile, `Hello ${booking.name}, about your volleyball ticket order ${booking.reference} for ${money.format(booking.amountPaise / 100)}: `)} target="_blank" rel="noreferrer">Message the customer ↗</a>
-        </div>
-        {booking.status === 'PENDING_PAYMENT' && <ReasonForm busy={busy} button="Release this order" label="Reason (for example, customer changed their mind)"
-          onSubmit={(reason) => act({ action: 'release', reason }, 'Order released. Its places are back on sale.')} />}
-      </div>}
 
       {booking.status === 'PAID' && valid > 0 && <div className="admin-block">
         <h3>Send the tickets</h3>
