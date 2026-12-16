@@ -322,6 +322,9 @@ test('a daily ticket gets one entry, on its own date only', { skip }, async () =
   assert.deepEqual([early.result, early.nextDate], ['WRONG_DAY', dates[0]]);
   const first = await scan(ticket.qr);
   assert.deepEqual([first.result, first.category, first.number], ['ALLOWED', 'VIP', ticket.number]);
+  assert.deepEqual([first.name, first.mobile], ['Test Guest', '+910000000000']);
+  assert.equal((await scan('unknown-ticket')).name, undefined);
+  assert.ok(!JSON.stringify(await gateSummary(2)).includes('Test Guest'));
   const second = await scan(ticket.qr);
   assert.equal(second.result, 'ALREADY_USED');
   assert.ok(second.admittedAt);

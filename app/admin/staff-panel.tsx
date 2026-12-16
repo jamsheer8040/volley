@@ -30,7 +30,7 @@ export default function StaffPanel({ busy, run, setNotice }: PanelProps) {
   return (
     <section className="admin-card">
       <h2>Scanner accounts</h2>
-      <p>Give each gate worker their own account, so every entry shows who allowed it. Scanner accounts cannot see bookings, customers or prices.</p>
+      <p>Give each gate worker their own account, so every entry shows who allowed it. Scanner accounts see the name and mobile number on a ticket they scan, but cannot search bookings or see prices.</p>
       <form className="admin-search" onSubmit={(event) => {
         event.preventDefault();
         const form = event.currentTarget;

@@ -216,6 +216,7 @@ export default function Scanner() {
               <h2>{titles[scan.result]}</h2>
               {scan.category && <p className="scan-category">{scan.category}</p>}
               {scan.type && <p>{scan.type === 'daily' ? 'Daily ticket' : 'Season pass'} · {scan.number}</p>}
+              {scan.name && <p className="scan-person"><small>Booked by</small><strong>{scan.name}</strong><span>{scan.mobile}</span></p>}
               {scan.result === 'ALREADY_USED' && scan.admittedAt && <p>Entered {new Date(scan.admittedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: summary?.timeZone })}</p>}
               {scan.result === 'WRONG_DAY' && scan.nextDate && <p>Valid from {dayText(scan.nextDate)}</p>}
               {scan.result === 'TOO_MANY_CODES' && <p>Wait 15 minutes, or scan the QR code.</p>}

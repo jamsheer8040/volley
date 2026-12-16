@@ -115,6 +115,9 @@ an approval. "Try this ticket again" repeats the same request, which returns the
 saved approval instead of refusing the ticket. Gate opening and closing times are
 shown on tickets but do not block a scan. Staff decide at the gate.
 
+Each scan of a real ticket shows the name and mobile number of the person who booked,
+so staff can check them. The recent scan list and scan history leave them out.
+
 Manual codes are off until an admin turns them on at `/admin`. Each change is
 recorded in `audit_log`. A staff member is stopped for 15 minutes after 20 wrong
 codes. With simulated payments enabled, the scanner accepts test tickets and can
