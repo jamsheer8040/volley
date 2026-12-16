@@ -161,7 +161,7 @@ shown on tickets but do not block a scan. Staff decide at the gate.
 Each scan of a real ticket shows the name and mobile number of the person who booked,
 so staff can check them. The recent scan list and scan history leave them out.
 
-Two rising notes mean allowed. Two low buzzes mean refused or no connection. **Test sound** on the scanner plays both.
+Two rising notes mean allowed. Two low buzzes mean refused or no connection.
 An allowed scan then says "Welcome" and the booker's first name, unless **Say the customer's name** is off on that phone. It uses only voices
 stored on the phone, so names are not sent to a speech service. Without such a voice, only the notes play.
 Phones play sound only after the first tap, and an iPhone in silent mode may stay quiet.

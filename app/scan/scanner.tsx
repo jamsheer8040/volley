@@ -247,12 +247,7 @@ export default function Scanner() {
             {cameraOn ? <><video ref={video} muted playsInline /><span className="scan-frame" aria-hidden="true" /></>
               : <button type="button" onClick={() => { setError(''); setCameraOn(true); }}>Start camera</button>}
           </div>
-          <div className="scan-sounds" role="group" aria-label="Test the sounds">
-            <span>Test sound</span>
-            <button type="button" className="scan-plain" onClick={() => signal(true, namesOn)}>✓ Allowed</button>
-            <button type="button" className="scan-plain" onClick={() => signal(false)}>✕ Refused</button>
-            <label><input type="checkbox" checked={namesOn} onChange={(event) => switchNames(event.target.checked)} /> Say the customer&apos;s name</label>
-          </div>
+          <label className="scan-names"><input type="checkbox" checked={namesOn} onChange={(event) => switchNames(event.target.checked)} /> Say the customer&apos;s name</label>
           {summary.manualCode && (
             <form className="scan-code" onSubmit={enterCode}>
               <label>Manual code<input name="code" required minLength={6} maxLength={8} autoComplete="off" autoCapitalize="characters" spellCheck={false} /></label>
