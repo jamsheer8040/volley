@@ -13,7 +13,7 @@ export type Scan = {
   name?: string; mobile?: string;
   admittedAt?: string; nextDate?: string; today: string;
 };
-export type ScanRequest = { staffId: number; method: 'QR' | 'CODE'; value: string; requestId: string; testDate?: string };
+export type ScanRequest = { staffId: number; method: 'QR' | 'CODE'; value: string; requestId: string };
 
 const wrongCodeLimit = 20;
 const utc = (value: string) => value.replace(' ', 'T') + 'Z';
@@ -24,18 +24,18 @@ type TicketRow = RowDataPacket & {
   category: string; type: 'daily' | 'season'; tournamentId: number; name: string; mobile: string;
 };
 
-export async function activeGate(testDate?: string) {
+export async function activeGate() {
   const [[tournament]] = await database().query<Tournament[]>(
     'SELECT id, time_zone AS timeZone, manual_code_enabled AS manualCode FROM tournaments WHERE active_slot = 1',
   );
   if (!tournament) return null;
-  // The server's clock decides the match day. Only local test setups may pretend it is another date.
-  const today = testDate && testPaymentsEnabled() ? testDate : localDate(new Date(), tournament.timeZone);
+  // The server's clock decides the match day, never the phone.
+  const today = localDate(new Date(), tournament.timeZone);
   return { id: tournament.id, manualCode: Boolean(tournament.manualCode), timeZone: tournament.timeZone, today };
 }
 
 export async function scanTicket(request: ScanRequest): Promise<Scan> {
-  const gate = await activeGate(request.testDate);
+  const gate = await activeGate();
   if (!gate) return { result: 'INVALID', today: '' };
   const { today } = gate;
   if (request.method === 'CODE') {
@@ -122,8 +122,8 @@ async function logged(request: ScanRequest, scan: Scan, ticketId?: string) {
   return scan;
 }
 
-export async function gateSummary(staffId: number, testDate?: string) {
-  const gate = await activeGate(testDate);
+export async function gateSummary(staffId: number) {
+  const gate = await activeGate();
   if (!gate) return null;
   const [[day]] = await database().execute<(RowDataPacket & { entries: number })[]>(`
     SELECT (SELECT COUNT(*) FROM admissions WHERE match_day_id = match_days.id AND entry_scope IS NOT NULL) AS entries
@@ -137,7 +137,7 @@ export async function gateSummary(staffId: number, testDate?: string) {
   `, [staffId]);
   return {
     today: gate.today, timeZone: gate.timeZone, manualCode: gate.manualCode, matchDay: Boolean(day), entries: day?.entries ?? 0,
-    testMode: testPaymentsEnabled(), recent: recent.map((row) => ({ ...row, at: utc(row.at) })),
+    recent: recent.map((row) => ({ ...row, at: utc(row.at) })),
   };
 }
 

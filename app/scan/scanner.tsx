@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { Scan, ScanResult } from '../../src/gate.ts';
 
 type Summary = {
-  today: string; timeZone: string; manualCode: boolean; matchDay: boolean; entries: number; testMode: boolean;
+  today: string; timeZone: string; manualCode: boolean; matchDay: boolean; entries: number;
   recent: { result: ScanResult; number: string | null; category: string | null; at: string }[];
 };
 type Attempt = { method: 'QR' | 'CODE'; value: string; requestId: string };
@@ -48,7 +48,6 @@ export default function Scanner() {
   const last = useRef({ value: '', until: 0 });
   const [signedIn, setSignedIn] = useState<boolean>();
   const [summary, setSummary] = useState<Summary>();
-  const [testDate, setTestDate] = useState('');
   const [cameraOn, setCameraOn] = useState(false);
   const [checking, setChecking] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>();
@@ -60,11 +59,11 @@ export default function Scanner() {
     setError(failure instanceof Error && failure.name === 'Error' ? failure.message : 'No connection. Check the internet and try again.');
   }, []);
 
-  const load = useCallback(async (date: string) => {
-    setSummary(await api<Summary>('/api/gate' + (date ? '?testDate=' + date : '')));
+  const load = useCallback(async () => {
+    setSummary(await api<Summary>('/api/gate'));
     setSignedIn(true);
   }, []);
-  useEffect(() => { load(testDate).catch(fail); }, [load, fail, testDate]);
+  useEffect(() => { load().catch(fail); }, [load, fail]);
 
   const send = useCallback(async (attempt: Attempt) => {
     paused.current = true;
@@ -72,16 +71,16 @@ export default function Scanner() {
     setOutcome(undefined);
     setChecking(true);
     try {
-      const scan = await api<Scan>('/api/gate', 'POST', { ...attempt, ...(testDate ? { testDate } : {}) });
+      const scan = await api<Scan>('/api/gate', 'POST', attempt);
       setOutcome({ kind: 'scan', scan });
       signal(scan.result === 'ALLOWED');
-      load(testDate).catch(() => {});
+      load().catch(() => {});
     } catch (failure) {
       if (failure instanceof SignedOut) fail(failure);
       // Without a saved answer from the server, nobody is approved. A retry repeats the same request.
       else { setOutcome({ kind: 'offline', attempt }); signal(false); }
     } finally { setChecking(false); }
-  }, [fail, load, testDate]);
+  }, [fail, load]);
 
   const sendLatest = useRef(send);
   useEffect(() => { sendLatest.current = send; }, [send]);
@@ -146,7 +145,7 @@ export default function Scanner() {
     setError('');
     try {
       await api('/api/staff/session', 'POST', { email: form.get('email'), password: form.get('password') });
-      await load(testDate);
+      await load();
     } catch (failure) { fail(failure); }
     setBusy(false);
   }
@@ -174,7 +173,7 @@ export default function Scanner() {
         {signedIn && <button type="button" className="scan-plain" onClick={signOut}>Sign out</button>}
       </header>
       {error && <p role="alert" className="scan-error">{error}</p>}
-      {signedIn === undefined ? (error ? <button type="button" onClick={() => { setError(''); load(testDate).catch(fail); }}>Try again</button> : <p>Checking your session…</p>) : !signedIn ? (
+      {signedIn === undefined ? (error ? <button type="button" onClick={() => { setError(''); load().catch(fail); }}>Try again</button> : <p>Checking your session…</p>) : !signedIn ? (
         <form className="scan-form" onSubmit={signIn}>
           <label>Email address<input name="email" type="email" autoComplete="username" required /></label>
           <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
@@ -183,11 +182,6 @@ export default function Scanner() {
       ) : summary && (
         <>
           <p className="scan-day"><strong>{dayText(summary.today)}</strong> {summary.matchDay ? <>· {summary.entries} entered today</> : <b>· No match today</b>}</p>
-          {summary.testMode && (
-            <label className="scan-test">Test only: pretend today is
-              <input type="date" value={testDate} onChange={(event) => setTestDate(event.target.value)} />
-            </label>
-          )}
           <div className="scan-camera">
             {cameraOn ? <><video ref={video} muted playsInline /><span className="scan-frame" aria-hidden="true" /></>
               : <button type="button" onClick={() => { audio ??= new AudioContext(); void audio.resume(); setError(''); setCameraOn(true); }}>Start camera</button>}

@@ -149,8 +149,9 @@ so staff can check them. The recent scan list and scan history leave them out.
 
 Manual codes are off until an admin turns them on at `/admin`. Each change is
 recorded in `audit_log`. A staff member is stopped for 15 minutes after 20 wrong
-codes. With simulated payments enabled, the scanner accepts test tickets and can
-pretend that today is a match day.
+codes. With simulated payments enabled, the scanner accepts test tickets. The
+scanner always uses today's date at the venue, so use the test event
+(`npm run test:event on`) to practise on any day.
 
 ## Rescheduling and cancelling a match day
 

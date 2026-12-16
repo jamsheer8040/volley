@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
-import { after, before, beforeEach, test } from 'node:test';
+import { after, before, beforeEach, mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { POST as webhook } from '../app/api/payments/razorpay/webhook/route.ts';
 import { allowAttempt } from '../src/attempt-limit.ts';
@@ -319,13 +319,19 @@ async function issue(request: HoldRequest, details = guest()) {
   return (await readTickets(hold.token))!.tickets;
 }
 const season = (): [HoldRequest, GuestCheckout] => [{ id: randomUUID(), type: 'season', category: 'VIP', date: null, quantity: 1 }, guest({ expectedPricePaise: 80000, expectedDates: dates })];
-const scan = (value: string, over: Partial<ScanRequest> = {}) =>
-  scanTicket({ staffId: 2, method: 'QR', value, requestId: randomUUID(), testDate: dates[0], ...over });
+// The gate uses the server's clock, so the tests move that clock to the match day while they scan.
+let clocks = 0;
+async function onClock<T>(date: string, work: () => Promise<T>) {
+  if (!clocks++) mock.timers.enable({ apis: ['Date'], now: Date.parse(date + 'T06:00:00Z') });
+  try { return await work(); } finally { if (!--clocks) mock.timers.reset(); }
+}
+const scan = (value: string, { date = dates[0], ...over }: Partial<ScanRequest> & { date?: string } = {}) =>
+  onClock(date, () => scanTicket({ staffId: 2, method: 'QR', value, requestId: randomUUID(), ...over }));
 const admissions = async () => (await database().query<any[]>('SELECT * FROM admissions'))[0];
 
 test('a daily ticket gets one entry, on its own date only', { skip }, async () => {
   const [ticket, unused] = await issue(daily(2));
-  const early = await scan(ticket.qr, { testDate: '2099-01-01' });
+  const early = await scan(ticket.qr, { date: '2099-01-01' });
   assert.deepEqual([early.result, early.nextDate], ['WRONG_DAY', dates[0]]);
   const first = await scan(ticket.qr);
   assert.deepEqual([first.result, first.category, first.number], ['ALLOWED', 'VIP', ticket.number]);
@@ -335,15 +341,15 @@ test('a daily ticket gets one entry, on its own date only', { skip }, async () =
   const second = await scan(ticket.qr);
   assert.equal(second.result, 'ALREADY_USED');
   assert.ok(second.admittedAt);
-  assert.equal((await scan(ticket.qr, { testDate: dates[1] })).result, 'ALREADY_USED');
-  assert.equal((await scan(unused.qr, { testDate: dates[1] })).result, 'EXPIRED');
+  assert.equal((await scan(ticket.qr, { date: dates[1] })).result, 'ALREADY_USED');
+  assert.equal((await scan(unused.qr, { date: dates[1] })).result, 'EXPIRED');
   assert.equal((await admissions()).length, 1);
 });
 
 test('a season pass gets one entry on each match day', { skip }, async () => {
   const [pass] = await issue(...season());
   const results = [];
-  for (const testDate of [dates[0], dates[0], dates[1], dates[1], '2099-01-04']) results.push((await scan(pass.qr, { testDate })).result);
+  for (const date of [dates[0], dates[0], dates[1], dates[1], '2099-01-04']) results.push((await scan(pass.qr, { date })).result);
   assert.deepEqual(results, ['ALLOWED', 'ALREADY_USED', 'ALLOWED', 'ALREADY_USED', 'EXPIRED']);
 });
 
@@ -390,9 +396,10 @@ test('blocked, unknown, cancelled-day and test tickets are refused', { skip }, a
   finally { await database().query("UPDATE match_days SET status = 'PUBLISHED' WHERE id = 1"); }
   process.env.APP_ORIGIN = 'https://tickets.example.com';
   assert.equal((await scan(ticket.qr)).result, 'INVALID');
-  // A live site ignores a pretend date, even for a real ticket.
-  await database().query("UPDATE payments SET method = 'upi'");
-  assert.equal((await scan(ticket.qr)).result, 'WRONG_DAY');
+  process.env.APP_ORIGIN = 'http://localhost:3000';
+  // A date sent by the phone is ignored. The server's own date decides.
+  const reply = await gateRoute(await asStaff(2, { method: 'QR', value: ticket.qr, requestId: randomUUID(), testDate: dates[0] }));
+  assert.equal((await reply.json()).result, 'WRONG_DAY');
   assert.equal((await admissions()).length, 0);
   assert.equal((await gateSummary(2))?.recent.length, 5);
   assert.ok(!JSON.stringify(await database().query('SELECT * FROM scan_attempts')).includes(ticket.qr));
@@ -428,7 +435,7 @@ test('blocking needs a reason, stops entry, keeps history and can be undone', { 
   const places = await vipLeft();
   assert.equal(await act({ action: 'block', ticket: 1, reason: 'Reported stolen' }), 200);
   assert.equal(await act({ action: 'block', ticket: 1, reason: 'Pressed twice' }), 200);
-  assert.equal((await scan(pass.qr, { testDate: dates[1] })).result, 'BLOCKED');
+  assert.equal((await scan(pass.qr, { date: dates[1] })).result, 'BLOCKED');
   assert.equal(await readTickets(hold.token), null);
   assert.equal((await ticketLink(1, hold.reference)).status, 409);
   const booking = (await readOfficeBooking(hold.reference))!;
@@ -436,7 +443,7 @@ test('blocking needs a reason, stops entry, keeps history and can be undone', { 
   assert.deepEqual(booking.history.map(({ action, reason, ticket }) => [action, reason, ticket]), [['ticket_blocked', 'Reported stolen', 1]]);
   assert.deepEqual(await vipLeft(), places);
   assert.equal(await act({ action: 'unblock', ticket: 1, reason: 'Found again' }), 200);
-  assert.equal((await scan(pass.qr, { testDate: dates[1] })).result, 'ALLOWED');
+  assert.equal((await scan(pass.qr, { date: dates[1] })).result, 'ALLOWED');
 });
 
 test('resending gives the same private link, only for valid tickets, and never logs it', { skip }, async () => {
@@ -745,9 +752,9 @@ test('a sold ticket works on the rescheduled date with the same codes, and not o
   const old = await scan(sold.tickets[0].qr);
   assert.deepEqual([old.result, old.nextDate], ['WRONG_DAY', '2099-01-09']);
   const results = [];
-  for (const qr of [sold.tickets[0].qr, sold.tickets[0].qr, sold.tickets[1].qr, pass.tickets[0].qr, pass.tickets[0].qr]) results.push((await scan(qr, { testDate: '2099-01-09' })).result);
+  for (const qr of [sold.tickets[0].qr, sold.tickets[0].qr, sold.tickets[1].qr, pass.tickets[0].qr, pass.tickets[0].qr]) results.push((await scan(qr, { date: '2099-01-09' })).result);
   assert.deepEqual(results, ['ALLOWED', 'ALREADY_USED', 'ALREADY_USED', 'ALLOWED', 'ALREADY_USED']);
-  assert.equal((await scan(pass.tickets[0].qr, { testDate: dates[1] })).result, 'ALLOWED');
+  assert.equal((await scan(pass.tickets[0].qr, { date: dates[1] })).result, 'ALLOWED');
   const catalog = (await readCatalog())!;
   assert.deepEqual([catalog.tournament.endDate, catalog.days.map(({ date }) => date)], ['2099-01-09', [dates[1], '2099-01-09']]);
 }));
@@ -784,11 +791,11 @@ test('cancelling a day moves unused daily tickets only when the new day has room
   assert.deepEqual((await readTickets(sold.token))!.tickets, sold.tickets);
   assert.deepEqual((await readBooking(sold.token))?.notes, [{ date: dates[1], note: 'Moved from 2 Jan. Rain' }]);
   assert.equal((await scan(sold.tickets[0].qr)).result, 'WRONG_DAY');
-  assert.equal((await scan(sold.tickets[0].qr, { testDate: dates[1] })).result, 'ALLOWED');
-  assert.equal((await scan(used.tickets[0].qr, { testDate: dates[1] })).result, 'ALREADY_USED');
+  assert.equal((await scan(sold.tickets[0].qr, { date: dates[1] })).result, 'ALLOWED');
+  assert.equal((await scan(used.tickets[0].qr, { date: dates[1] })).result, 'ALREADY_USED');
   assert.equal((await scan(pass.tickets[0].qr)).result, 'WRONG_DAY');
   const entries = [];
-  for (let i = 0; i < 2; i++) entries.push((await scan(pass.tickets[0].qr, { testDate: dates[1] })).result);
+  for (let i = 0; i < 2; i++) entries.push((await scan(pass.tickets[0].qr, { date: dates[1] })).result);
   assert.deepEqual(entries, ['ALLOWED', 'ALREADY_USED']);
   assert.deepEqual((await readBooking(pass.token))?.dates, [dates[1]]);
   assert.equal(Buffer.from(await ticketPdf((await readTickets(pass.token))!)).subarray(0, 5).toString(), '%PDF-');
@@ -799,7 +806,7 @@ test('a pass with no other match day moves with the daily tickets', { skip }, as
   const pass = await paidTicket({ ...daily(), type: 'season', date: null }, guest({ expectedPricePaise: 80000, expectedDates: [dates[0]] }));
   await database().query("UPDATE match_days SET status = 'PUBLISHED' WHERE id = 2");
   assert.deepEqual(await cancelDay(1, dates[0], dates[1], 'Rain', false), { status: 200, moved: 1 });
-  assert.equal((await scan(pass.tickets[0].qr, { testDate: dates[1] })).result, 'ALLOWED');
+  assert.equal((await scan(pass.tickets[0].qr, { date: dates[1] })).result, 'ALLOWED');
 }));
 
 test('people who entered before the rain can enter once more on the new date', { skip }, async () => withDayChanges(async () => {
@@ -811,11 +818,11 @@ test('people who entered before the rain can enter once more on the new date', {
   assert.equal((await scan(sold.tickets[0].qr)).result, 'ALREADY_USED');
 
   assert.equal((await moveDay(1, dates[0], at('2099-01-09'), 'Rain', true)).status, 200);
-  assert.equal((await gateSummary(2, '2099-01-09'))?.entries, 0);
+  assert.equal((await onClock('2099-01-09', () => gateSummary(2)))?.entries, 0);
   assert.equal((await scan(sold.tickets[0].qr)).result, 'WRONG_DAY');
   for (const qr of [sold.tickets[0].qr, sold.tickets[1].qr, pass.tickets[0].qr]) {
-    assert.equal((await scan(qr, { testDate: '2099-01-09' })).result, 'ALLOWED');
-    assert.equal((await scan(qr, { testDate: '2099-01-09' })).result, 'ALREADY_USED');
+    assert.equal((await scan(qr, { date: '2099-01-09' })).result, 'ALLOWED');
+    assert.equal((await scan(qr, { date: '2099-01-09' })).result, 'ALREADY_USED');
   }
   assert.deepEqual((await readOfficeBooking(sold.reference))!.tickets[0].entries.map(({ counts }) => counts), [false, true]);
 }));
@@ -829,7 +836,7 @@ test('re-entry also works after a cancelled day, and a refused change keeps entr
   await database().query('UPDATE match_day_inventory SET capacity = 15 WHERE match_day_id = 2');
   assert.deepEqual(await cancelDay(1, dates[0], dates[1], 'Rain', true), { status: 200, moved: 1 });
   const results = [];
-  for (let i = 0; i < 2; i++) results.push((await scan(sold.tickets[0].qr, { testDate: dates[1] })).result);
+  for (let i = 0; i < 2; i++) results.push((await scan(sold.tickets[0].qr, { date: dates[1] })).result);
   assert.deepEqual(results, ['ALLOWED', 'ALREADY_USED']);
 }));
 
