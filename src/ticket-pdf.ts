@@ -1,5 +1,6 @@
 import { PDFDocument, rgb, StandardFonts, type PDFFont } from 'pdf-lib';
 import QRCode from 'qrcode';
+import { activeDays } from './bookings.ts';
 import type { TicketSet } from './tickets.ts';
 
 const day = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -26,7 +27,8 @@ function lines(font: PDFFont, text: string, size: number, width: number, limit: 
   return result;
 }
 
-export async function ticketPdf({ booking, tickets, days, unitPricePaise, test }: TicketSet) {
+export async function ticketPdf({ booking, tickets, days: allDays, unitPricePaise, test }: TicketSet) {
+  const days = activeDays(allDays);
   const pdf = await PDFDocument.create();
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -35,7 +37,7 @@ export async function ticketPdf({ booking, tickets, days, unitPricePaise, test }
   const dates = season ? `${shortDay.format(new Date(days[0].date))} - ${day.format(new Date(days.at(-1)!.date))}` : day.format(new Date(days[0].date));
   const at = (time: string) => clock.format(new Date(`2000-01-01T${time}Z`)).replace(/\s/g, ' ');
   const gates = [!season && days[0].gateOpen && `Gates open ${at(days[0].gateOpen)}`, !season && days[0].gateClose && `close ${at(days[0].gateClose)}`].filter(Boolean).join(', ');
-  const notes = days.filter(({ note }) => note).map(({ date, note }) => `${shortDay.format(new Date(date))}: ${note}`).join('  ');
+  const notes = allDays.filter(({ note }) => note).map(({ date, note }) => `${shortDay.format(new Date(date))}: ${note}`).join('  ');
   pdf.setTitle(`${event} tickets ${booking.reference}`);
 
   for (const [index, ticket] of tickets.entries()) {

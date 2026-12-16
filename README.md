@@ -152,6 +152,22 @@ recorded in `audit_log`. A staff member is stopped for 15 minutes after 20 wrong
 codes. With simulated payments enabled, the scanner accepts test tickets and can
 pretend that today is a match day.
 
+## Rescheduling and cancelling a match day
+
+In `/admin`, **Tournament setup → Match days → Reschedule or cancel** needs a note for customers. Only admins can do it,
+and each change is recorded in `audit_log`.
+
+- **Move** changes the date or gate times and extends the tournament dates when needed. Tickets, season passes and
+  WhatsApp drafts follow with the same QR and manual codes. The old date stops working.
+- **Cancel** closes the day and moves unused daily tickets and the printed allocation to another published match day,
+  if it has enough places. Season passes keep their other days. A pass with no other day left moves too. This cannot be undone.
+
+Tickets already scanned for the day stay used, so nobody enters twice. A change waits while an online customer is paying
+for that day. The website, booking page and newly downloaded PDFs show the new date and the note.
+
+**Tell customers** lists everyone affected with a prepared WhatsApp message. Staff press send for each one. The list
+records that a message was opened, not that it was sent.
+
 ## Office tools
 
 **Bookings** in `/admin` searches by reference, ticket number, name,

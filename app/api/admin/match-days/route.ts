@@ -7,7 +7,8 @@ export async function GET(request: Request) {
   const denied = await requireAdmin(request);
   if (denied) return denied;
   const [days] = await database().query<RowDataPacket[]>(`
-    SELECT local_date AS date, gate_open AS gateOpen, gate_close AS gateClose, status
+    SELECT local_date AS date, gate_open AS gateOpen, gate_close AS gateClose, status,
+      schedule_note AS note, previous_date AS previousDate
     FROM match_days JOIN tournaments ON tournaments.id = match_days.tournament_id
     WHERE active_slot = 1 ORDER BY local_date
   `);

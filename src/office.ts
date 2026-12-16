@@ -1,7 +1,7 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { recordAudit } from './audit.ts';
 import { bookingToken } from './booking-keys.ts';
-import type { BookingStatus } from './bookings.ts';
+import { activeDays, bookedDays, type BookingStatus } from './bookings.ts';
 import type { Channel } from './checkout-holds.ts';
 import { database, inTransaction } from './db.ts';
 import type { Category } from './inventory.ts';
@@ -88,7 +88,7 @@ export async function readOfficeBooking(reference: string, issuer = false): Prom
   if (!row) return null;
   const rows = async (sql: string) => (await database().execute<RowDataPacket[]>(sql, [row.holdId]))[0];
   const [days, tickets, entries, payments, history] = await Promise.all([
-    rows('SELECT local_date AS date FROM checkout_hold_days JOIN match_days ON match_days.id = match_day_id WHERE hold_id = ? ORDER BY local_date'),
+    bookedDays(row.holdId),
     rows('SELECT sequence, status FROM tickets WHERE hold_id = ? ORDER BY sequence'),
     rows(`SELECT tickets.sequence, md.local_date AS date, a.admitted_at AS at, staff.email AS staff
       FROM admissions AS a JOIN tickets ON tickets.id = a.ticket_id JOIN match_days AS md ON md.id = a.match_day_id
@@ -101,7 +101,7 @@ export async function readOfficeBooking(reference: string, issuer = false): Prom
       FROM audit_log AS a JOIN staff ON staff.id = a.staff_id WHERE a.hold_id = ? ORDER BY a.id DESC`),
   ]);
   return {
-    ...toSummary(row), paidAt: row.paidAt && utc(row.paidAt), expiresAt: utc(row.expiresAt), timeZone: row.timeZone, dates: days.map(({ date }) => date),
+    ...toSummary(row), paidAt: row.paidAt && utc(row.paidAt), expiresAt: utc(row.expiresAt), timeZone: row.timeZone, dates: activeDays(days).map(({ date }) => date),
     canCheck: Boolean(row.orderId) && razorpayReady(),
     tickets: tickets.map(({ sequence, status }) => ({
       sequence, status, entries: entries.filter((entry) => entry.sequence === sequence).map(({ date, at, staff }) => ({ date, at: utc(at), staff })),

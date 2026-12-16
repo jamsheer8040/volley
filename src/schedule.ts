@@ -38,6 +38,14 @@ export function eligibleSeasonDates(days: readonly AdmissionDay[], confirmedAt: 
   }).map((day) => day.date).sort();
 }
 
+const shortDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+// What customers read about a changed day. The admin's own note comes last.
+export function changeNote(note: string | null, previousDate: string | null, cancelled = false) {
+  if (!note) return null;
+  return `${cancelled ? 'Cancelled. ' : previousDate ? `Moved from ${shortDate.format(new Date(previousDate))}. ` : ''}${note}`;
+}
+
 export function localDate(instant: Date, timeZone: string) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en', {
     timeZone, year: 'numeric', month: '2-digit', day: '2-digit',

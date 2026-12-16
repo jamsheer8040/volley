@@ -3,13 +3,14 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ticketCategories, type Category } from '../../src/inventory.ts';
 import BookingsPanel from './bookings-panel';
+import DayChanges, { type MatchDay } from './day-changes';
 import IssuePanel from './issue-panel';
 import PaymentSettingsPanel from './payment-settings-panel';
 import { formatDate, request, RequestError } from './request.ts';
 import StaffPanel from './staff-panel';
 
 type Tournament = { name: string; venue: string; time_zone: string; start_date: string; end_date: string };
-type MatchDay = { date: string; gateOpen: string | null; gateClose: string | null; status: 'DRAFT' | 'PUBLISHED' | 'CANCELLED' };
+
 type SeasonRow = { category: Category; pricePaise: number; salesOpen: number | boolean };
 type DailyRow = SeasonRow & { date: string; capacity: number; printedReserved: number };
 type AdminData = { tournament: Tournament | null; days: MatchDay[]; daily: DailyRow[]; season: SeasonRow[]; manualCode: boolean };
@@ -218,7 +219,8 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
           <Panel title="Match days">
             {data.days.length ? <ul className="admin-days">
               {data.days.map((day) => <li key={day.date}>
-                <div><strong>{formatDate(day.date)}</strong><span>{day.gateOpen?.slice(0, 5) ?? 'Opening not set'} · {day.gateClose?.slice(0, 5) ?? 'Closing not set'}</span></div>
+                <div><strong>{formatDate(day.date)}</strong><span>{day.gateOpen?.slice(0, 5) ?? 'Opening not set'} · {day.gateClose?.slice(0, 5) ?? 'Closing not set'}</span>
+                  {day.note && <span>{day.status !== 'CANCELLED' && day.previousDate && `Moved from ${formatDate(day.previousDate)}. `}{day.note}</span>}</div>
                 <div className="admin-actions"><span className="admin-badge">{day.status.toLowerCase()}</span>
                   {day.status === 'DRAFT' && <button type="button" disabled={busy} onClick={() => void run(async () => {
                     await request(adminApi + '/match-days', 'PATCH', { date: day.date, publish: true });
@@ -226,6 +228,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
                     setData(await loadAdmin());
                   })}>Publish {formatDate(day.date)}</button>}
                 </div>
+                <DayChanges day={day} days={data.days} busy={busy} run={run} setNotice={setNotice} reload={async () => setData(await loadAdmin())} />
               </li>)}
             </ul> : <p>No match days yet.</p>}
             <form className="admin-form" onSubmit={(event) => {

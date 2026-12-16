@@ -140,3 +140,7 @@
 .table-scroll thead th { color: var(--text-muted); font-weight: 400; }
 .admin-cols { align-items: end; }
 .admin-shell .send-whatsapp { display: inline-block; background: #14713f; border-radius: 9px; color: #fff; font-weight: 800; padding: 13px 18px; text-decoration: none; }
+.day-changes { flex: 1 1 100%; display: grid; gap: 12px; justify-items: start; border-radius: 12px; background: var(--page); padding: 14px; }
+.day-changes > :is(form, ul) { width: 100%; }
+.day-changes h3 { margin-top: 8px; }
+.day-changes p { color: var(--text-muted); line-height: 1.5; }

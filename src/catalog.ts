@@ -1,7 +1,7 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { claimedQuantity, database } from './db.ts';
 import { dailyAvailability, seasonAvailability, type CategoryAvailability, type DayInventory, type SeasonProduct } from './inventory.ts';
-import { eligibleSeasonDates, type AdmissionDay } from './schedule.ts';
+import { changeNote, eligibleSeasonDates, type AdmissionDay } from './schedule.ts';
 
 export type Catalog = {
   tournament: { name: string; venue: string; startDate: string; endDate: string };
@@ -10,7 +10,7 @@ export type Catalog = {
 };
 
 type TournamentRow = RowDataPacket & Catalog['tournament'] & { id: number; timeZone: string };
-type DayRow = RowDataPacket & AdmissionDay & { id: number; note: string | null };
+type DayRow = RowDataPacket & AdmissionDay & { id: number; note: string | null; previousDate: string | null };
 type InventoryRow = RowDataPacket & DayInventory & { matchDayId: number };
 
 export async function readCatalog(now = new Date()): Promise<Catalog | null> {
@@ -24,7 +24,7 @@ export async function readCatalog(now = new Date()): Promise<Catalog | null> {
     `);
     if (!tournament) { await connection.commit(); return null; }
     const [days] = await connection.execute<DayRow[]>(`
-      SELECT id, local_date AS date, gate_close AS gateClose, status, schedule_note AS note
+      SELECT id, local_date AS date, gate_close AS gateClose, status, schedule_note AS note, previous_date AS previousDate
       FROM match_days WHERE tournament_id = ? AND status = 'PUBLISHED' ORDER BY local_date
     `, [tournament.id]);
     const [inventory] = await connection.execute<InventoryRow[]>(`
@@ -45,7 +45,7 @@ export async function readCatalog(now = new Date()): Promise<Catalog | null> {
     const allocations = eligibleDays.map(({ id }) => inventory.filter(({ matchDayId }) => matchDayId === id));
     return {
       tournament: { name: tournament.name, venue: tournament.venue, startDate: tournament.startDate, endDate: tournament.endDate },
-      days: eligibleDays.map(({ date, note }, index) => ({ date, note, availability: dailyAvailability(allocations[index]) })),
+      days: eligibleDays.map(({ date, note, previousDate }, index) => ({ date, note: changeNote(note, previousDate), availability: dailyAvailability(allocations[index]) })),
       season: seasonAvailability(season, allocations),
     };
   } catch (error) {

@@ -3,17 +3,40 @@ import { database } from './db.ts';
 import { tokenHash } from './booking-keys.ts';
 import type { Channel } from './checkout-holds.ts';
 import type { Category } from './inventory.ts';
+import { changeNote } from './schedule.ts';
 
 export type BookingStatus = 'PENDING_PAYMENT' | 'PAID' | 'PAYMENT_EXCEPTION' | 'EXPIRED' | 'CANCELLED';
 
 export type Booking = {
   reference: string; status: BookingStatus; name: string; email: string; mobile: string; channel: Channel;
   category: Category; type: 'daily' | 'season'; quantity: number; amountPaise: number;
-  expiresAt: string; dates: string[]; tournament: string; venue: string; timeZone: string;
+  expiresAt: string; dates: string[]; notes: { date: string; note: string }[]; tournament: string; venue: string; timeZone: string;
   orderId: string | null; ticketCount: number; issue: 'AMOUNT_MISMATCH' | 'SOLD_OUT' | 'DATE_PASSED' | null;
 };
 
-type BookingRow = RowDataPacket & Omit<Booking, 'dates'> & { holdId: string };
+type BookingRow = RowDataPacket & Omit<Booking, 'dates' | 'notes'> & { holdId: string };
+
+export type BookedDay = { date: string; note: string | null; cancelled: boolean; gateOpen: string | null; gateClose: string | null };
+
+// The match days of one booking. A ticket that came from a cancelled day shows the note of that day.
+export async function bookedDays(holdId: string): Promise<BookedDay[]> {
+  const [rows] = await database().execute<(RowDataPacket & { date: string; note: string | null; previousDate: string | null; status: string; gateOpen: string | null; gateClose: string | null })[]>(`
+    SELECT md.local_date AS date, md.status, md.gate_open AS gateOpen, md.gate_close AS gateClose,
+      COALESCE(origin.schedule_note, md.schedule_note) AS note, COALESCE(origin.local_date, md.previous_date) AS previousDate
+    FROM checkout_hold_days AS chd JOIN match_days AS md ON md.id = chd.match_day_id LEFT JOIN match_days AS origin ON origin.id = chd.moved_from
+    WHERE chd.hold_id = ? ORDER BY md.local_date
+  `, [holdId]);
+  return rows.map(({ date, note, previousDate, status, gateOpen, gateClose }) => {
+    const cancelled = status === 'CANCELLED';
+    return { date, note: changeNote(note, previousDate, cancelled), cancelled, gateOpen, gateClose };
+  });
+}
+
+// A season pass drops its cancelled days. A booking with nothing else left still shows its day.
+export function activeDays(days: BookedDay[]) {
+  const active = days.filter(({ cancelled }) => !cancelled);
+  return active.length ? active : days;
+}
 
 export async function readBooking(token: string): Promise<Booking | null> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
@@ -31,13 +54,11 @@ export async function readBooking(token: string): Promise<Booking | null> {
     WHERE b.access_hash = ?
   `, [tokenHash(token)]);
   if (!row) return null;
-  const [days] = await database().execute<(RowDataPacket & { date: string })[]>(`
-    SELECT local_date AS date FROM checkout_hold_days JOIN match_days ON match_days.id = match_day_id
-    WHERE hold_id = ? ORDER BY local_date
-  `, [row.holdId]);
+  const days = await bookedDays(row.holdId);
   const { holdId: _, ...booking } = row;
   return {
     ...booking, amountPaise: Number(row.amountPaise),
-    expiresAt: row.expiresAt.replace(' ', 'T') + 'Z', dates: days.map(({ date }) => date),
+    expiresAt: row.expiresAt.replace(' ', 'T') + 'Z', dates: activeDays(days).map(({ date }) => date),
+    notes: days.flatMap(({ date, note }) => note ? [{ date, note }] : []),
   };
 }

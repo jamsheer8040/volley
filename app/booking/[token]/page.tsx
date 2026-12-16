@@ -49,6 +49,9 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
       <a className="wordmark" href="/" aria-label="Volley home">VOLLEY<span>.</span></a>
       <h1>{title}</h1>
       <p>{text}</p>
+      {['PAID', 'PENDING_PAYMENT'].includes(booking.status) && booking.notes.map(({ date, note }) => (
+        <p className="day-change" key={date}><strong>{day.format(new Date(date))}:</strong> {note}</p>
+      ))}
       {booking.status === 'PENDING_PAYMENT' && <p>Held until <strong>{until.format(new Date(booking.expiresAt))}</strong>.</p>}
       {order && <OrderPanel booking={booking} settings={await readPaymentSettings()} />}
       {pending && online && !razorpayReady() && !canSimulate && <p>Online payment is not open yet.</p>}
