@@ -107,6 +107,26 @@ recorded in `audit_log`. A staff member is stopped for 15 minutes after 20 wrong
 codes. With simulated payments enabled, the scanner accepts test tickets and can
 pretend that today is a match day.
 
+## Office tools
+
+`/admin` has three tabs. **Bookings** searches by reference, ticket number, name,
+email or mobile, and can list only the payment problems still to settle.
+
+| Action | What it does |
+|---|---|
+| Get the ticket link | Shows the customer's existing private link to copy, or to send from the staff member's own WhatsApp or email app. The app itself sends nothing. |
+| Block / unblock a ticket | Needs a reason. Blocking stops entry and removes the ticket from the PDF. Payments and past entries stay, and the place does not go back on sale. |
+| Mark as settled | Closes a payment problem with a note. Make any refund in the Razorpay dashboard first. |
+| Check with Razorpay | Reads the latest payment status for the booking. |
+| Download bookings (CSV) | Exports paid bookings and payment problems. It contains customer contact details, so store it safely. |
+
+**Scanner accounts** creates gate accounts with a generated password that is shown
+once. A new password or turning an account off signs out its phones at once. Admin
+accounts are still created with `npm run staff:create`.
+
+Link, block, settle, export and account actions are recorded in `audit_log`, without
+links, ticket codes or passwords.
+
 ## Requests
 
 Send mutations from the origin configured in `APP_ORIGIN`. Non-browser clients must include that exact `Origin` header and preserve the session cookie. Dates use YYYY-MM-DD and gate times use local HH:mm or HH:mm:ss. The match-day endpoint creates dates only. Ticket email, the paper outage register and rescheduling are subsequent phases.

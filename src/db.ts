@@ -10,17 +10,11 @@ export function database() {
 
 type ActiveTournament = RowDataPacket & { id: number; timeZone: string };
 
-// Serialize checkout and inventory changes for the active tournament.
-export async function withActiveTournamentLock<T>(
-  run: (connection: PoolConnection, tournament: ActiveTournament) => Promise<T>,
-) {
+export async function inTransaction<T>(run: (connection: PoolConnection) => Promise<T>) {
   const connection = await database().getConnection();
   try {
     await connection.beginTransaction();
-    const [[tournament]] = await connection.query<ActiveTournament[]>(`
-      SELECT id, time_zone AS timeZone FROM tournaments WHERE active_slot = 1 FOR UPDATE
-    `);
-    const result = tournament ? await run(connection, tournament) : undefined;
+    const result = await run(connection);
     await connection.commit();
     return result;
   } catch (error) {
@@ -29,6 +23,18 @@ export async function withActiveTournamentLock<T>(
   } finally {
     connection.release();
   }
+}
+
+// Serialize checkout and inventory changes for the active tournament.
+export async function withActiveTournamentLock<T>(
+  run: (connection: PoolConnection, tournament: ActiveTournament) => Promise<T>,
+) {
+  return await inTransaction(async (connection) => {
+    const [[tournament]] = await connection.query<ActiveTournament[]>(`
+      SELECT id, time_zone AS timeZone FROM tournaments WHERE active_slot = 1 FOR UPDATE
+    `);
+    return tournament ? await run(connection, tournament) : undefined;
+  });
 }
 
 // Places taken online for one match day and category: paid bookings plus unexpired reservations.

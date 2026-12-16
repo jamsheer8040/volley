@@ -58,3 +58,15 @@ export async function requireAdmin(request: Request) {
   if (!staff) return Response.json({ error: 'Sign in required.' }, { status: 401 });
   if (staff.role !== 'ADMIN') return Response.json({ error: 'Admin access required.' }, { status: 403 });
 }
+
+// Checks the origin for changes and the admin role for everything, then runs the action.
+export async function asAdmin(request: Request, run: (staffId: number) => Promise<Response>) {
+  const refuse = (error: string, status: number) => Response.json({ error }, { status });
+  if (request.method !== 'GET' && !sameOrigin(request)) return refuse('Invalid origin.', 403);
+  const staff = await getStaff(request);
+  if (!staff) return refuse('Sign in required.', 401);
+  if (staff.role !== 'ADMIN') return refuse('Admin access required.', 403);
+  const response = await run(staff.id);
+  response.headers.set('Cache-Control', 'private, no-store');
+  return response;
+}

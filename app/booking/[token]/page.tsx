@@ -48,6 +48,9 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
         <PaymentPanel token={token} canPay={pending && razorpayReady()} canSimulate={canSimulate}
           started={razorpayReady() && Boolean(booking.orderId)} event={booking.tournament} />
       )}
+      {booking.status === 'PAID' && booking.ticketCount > tickets.length && (
+        <p>{tickets.length ? 'Some tickets in this booking are' : 'The tickets in this booking are'} blocked and cannot be used. Please contact the organizer with your booking reference.</p>
+      )}
       {tickets.length > 0 && (
         <section aria-label="Your tickets">
           {set?.test && <p className="test-ticket">Test tickets. Not valid for entry.</p>}

@@ -2,6 +2,9 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ticketCategories, type Category } from '../../src/inventory.ts';
+import BookingsPanel from './bookings-panel';
+import { formatDate, request, RequestError } from './request.ts';
+import StaffPanel from './staff-panel';
 
 type Tournament = { name: string; venue: string; time_zone: string; start_date: string; end_date: string };
 type MatchDay = { date: string; gateOpen: string | null; gateClose: string | null; status: 'DRAFT' | 'PUBLISHED' | 'CANCELLED' };
@@ -11,21 +14,7 @@ type AdminData = { tournament: Tournament | null; days: MatchDay[]; daily: Daily
 type Role = 'ADMIN' | 'SCANNER';
 const staffApi = '/api/staff/session';
 const adminApi = '/api/admin';
-
-class RequestError extends Error {
-  constructor(message: string, public status: number) { super(message); }
-}
-
-async function request<T>(url: string, method = 'GET', data?: object): Promise<T> {
-  const response = await fetch(url, {
-    method, cache: 'no-store',
-    ...(data ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : {}),
-  });
-  if (response.status === 204) return undefined as T;
-  const result = await response.json().catch(() => null);
-  if (!response.ok) throw new RequestError(result?.error ?? 'The server could not complete the request. Try again.', response.status);
-  return result as T;
-}
+const tabs = { bookings: 'Bookings', staff: 'Scanner accounts', setup: 'Tournament setup' };
 
 async function loadAdmin(): Promise<AdminData> {
   const [{ tournament }, { days }, { daily, season }, { manualCode }] = await Promise.all([
@@ -39,9 +28,6 @@ async function loadAdmin(): Promise<AdminData> {
 
 type Submit = (event: FormEvent<HTMLFormElement>, action: (form: FormData) => Promise<void>, message?: string) => void;
 const toPaise = (entry: FormDataEntryValue | null) => Math.round(Number(entry) * 100);
-const formatDate = (date: string) => new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', {
-  day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
-});
 
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return <section className="admin-card"><h2>{title}</h2>{children}</section>;
@@ -83,6 +69,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
   const [busy, setBusy] = useState(false);
   const [data, setData] = useState<AdminData>();
   const [date, setDate] = useState('');
+  const [tab, setTab] = useState<keyof typeof tabs>('bookings');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -197,6 +184,13 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
         </Panel>
       ) : (
         <>
+          <nav className="admin-tabs" aria-label="Admin sections">{(Object.keys(tabs) as (keyof typeof tabs)[]).map((key) =>
+            <button key={key} type="button" aria-pressed={tab === key} disabled={busy}
+              onClick={() => { setTab(key); setError(''); setNotice(''); }}>{tabs[key]}</button>)}
+          </nav>
+          {tab === 'bookings' && <BookingsPanel busy={busy} run={run} setNotice={setNotice} />}
+          {tab === 'staff' && <StaffPanel busy={busy} run={run} setNotice={setNotice} />}
+          {tab === 'setup' && <>
           <Panel title={data.tournament.name}>
             <p>{data.tournament.venue} · {formatDate(data.tournament.start_date)} – {formatDate(data.tournament.end_date)} · {data.tournament.time_zone}</p>
           </Panel>
@@ -262,6 +256,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
                 row={data.season.find((row) => row.category === category)} />)}
             </div>
           </Panel>
+          </>}
         </>
       )}
     </main>

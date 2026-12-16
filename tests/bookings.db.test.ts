@@ -15,6 +15,14 @@ import { ticketPdf } from '../src/ticket-pdf.ts';
 import { readTickets } from '../src/tickets.ts';
 import { codeHash, qrHash, ticketCode, ticketQrToken } from '../src/ticket-keys.ts';
 import { gateSummary, scanTicket, setManualCode, type ScanRequest } from '../src/gate.ts';
+import { csvCell, exportBookings, findBookings, readOfficeBooking, resolvePayment, setTicketBlocked, ticketLink } from '../src/office.ts';
+import { createScanner, listStaff, updateScanner } from '../src/staff-accounts.ts';
+import { createSession, getStaff } from '../src/staff.ts';
+import { verifyPassword } from '../src/password.ts';
+import { GET as exportRoute } from '../app/api/admin/bookings/export/route.ts';
+import { POST as searchRoute } from '../app/api/admin/bookings/route.ts';
+import { GET as bookingRoute, POST as bookingAction } from '../app/api/admin/bookings/[reference]/route.ts';
+import { GET as staffRoute, PATCH as staffChange, POST as staffCreate } from '../app/api/admin/staff/route.ts';
 import { checkoutPolicy, type GuestCheckout } from '../src/guest-checkout.ts';
 
 // Needs its own database. Every table in it is dropped on each run.
@@ -103,6 +111,8 @@ beforeEach(async () => {
   await database().query('UPDATE tournaments SET manual_code_enabled = FALSE');
   Object.assign(process.env, { TEST_PAYMENTS_ENABLED: 'true', APP_ORIGIN: 'http://localhost:3000' });
   await database().query('DELETE FROM checkout_holds');
+  await database().query('DELETE FROM staff WHERE id > 2');
+  await database().query('DELETE FROM staff_sessions');
 });
 after(async () => { if (url) await database().end(); });
 
@@ -376,4 +386,133 @@ test('blocked, unknown, cancelled-day and test tickets are refused', { skip }, a
   assert.equal((await admissions()).length, 0);
   assert.equal((await gateSummary(2))?.recent.length, 5);
   assert.ok(!JSON.stringify(await database().query('SELECT * FROM scan_attempts')).includes(ticket.qr));
+});
+
+const history = async () => (await database().query<any[]>('SELECT action, details, staff_id FROM audit_log ORDER BY id'))[0];
+const asStaff = async (staffId: number, body?: object, origin = 'http://localhost:3000') => new Request('http://localhost:3000/api', {
+  method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { cookie: 'courtside_staff=' + await createSession(staffId), origin },
+});
+
+test('office search finds a booking by reference, ticket number, name, email and mobile', { skip }, async () => {
+  const hold = await reserve(daily(2), guest({ name: 'അനു 50%_Nair', email: 'anu@example.test', mobile: '+919876501234' }));
+  await reserve(daily(1), guest({ name: 'Other Person' }));
+  await simulatePayment(hold.token);
+  const found = async (search: string) => (await findBookings(search, false)).bookings.map(({ reference }) => reference);
+  for (const search of [hold.reference, hold.reference.toLowerCase(), hold.reference + '-02', 'അനു', '50%_n', 'ANU@example', '98765 01234', '+91 98765-01234', '09876501234']) {
+    assert.deepEqual(await found(search), [hold.reference], search);
+  }
+  assert.equal((await found('')).length, 2);
+  for (const search of ['%', '_']) assert.deepEqual(await found(search), [hold.reference], search);
+  assert.deepEqual(await found("' OR 1=1 --"), []);
+  assert.equal(await readOfficeBooking('SV22222222'), null);
+});
+
+test('blocking needs a reason, stops entry, keeps history and can be undone', { skip }, async () => {
+  const hold = await reserve(...season());
+  await simulatePayment(hold.token);
+  const [pass] = (await readTickets(hold.token))!.tickets;
+  assert.equal((await scan(pass.qr)).result, 'ALLOWED');
+  const act = async (body: object) => (await bookingAction(await asStaff(1, body), { params: Promise.resolve({ reference: hold.reference }) })).status;
+  assert.equal(await act({ action: 'block', ticket: 1, reason: '  ' }), 400);
+  assert.equal(await act({ action: 'block', ticket: 2, reason: 'Wrong ticket' }), 404);
+  const places = await vipLeft();
+  assert.equal(await act({ action: 'block', ticket: 1, reason: 'Reported stolen' }), 200);
+  assert.equal(await act({ action: 'block', ticket: 1, reason: 'Pressed twice' }), 200);
+  assert.equal((await scan(pass.qr, { testDate: dates[1] })).result, 'BLOCKED');
+  assert.equal(await readTickets(hold.token), null);
+  assert.equal((await ticketLink(1, hold.reference)).status, 409);
+  const booking = (await readOfficeBooking(hold.reference))!;
+  assert.deepEqual([booking.status, booking.tickets[0].status, booking.tickets[0].entries.length, booking.payments[0].status], ['PAID', 'BLOCKED', 1, 'captured']);
+  assert.deepEqual(booking.history.map(({ action, reason, ticket }) => [action, reason, ticket]), [['ticket_blocked', 'Reported stolen', 1]]);
+  assert.deepEqual(await vipLeft(), places);
+  assert.equal(await act({ action: 'unblock', ticket: 1, reason: 'Found again' }), 200);
+  assert.equal((await scan(pass.qr, { testDate: dates[1] })).result, 'ALLOWED');
+});
+
+test('resending gives the same private link, only for valid tickets, and never logs it', { skip }, async () => {
+  const hold = await reserve(daily());
+  assert.equal((await ticketLink(1, hold.reference)).status, 409);
+  await simulatePayment(hold.token);
+  assert.equal((await ticketLink(1, hold.reference)).link, 'http://localhost:3000/booking/' + hold.token);
+  const log = await history();
+  assert.deepEqual(log.map(({ action }) => action), ['ticket_link_opened']);
+  assert.ok(!JSON.stringify(log).includes(hold.token));
+});
+
+test('payment problems stay listed until the office settles them with a note', { skip }, async () => {
+  const hold = await reserve(daily());
+  const orderId = await openOrder(hold.token);
+  const wrong = charge(orderId, { amount: 100 });
+  await reconcileOrder(orderId);
+  const listed = async () => (await findBookings('', true)).bookings.map(({ reference }) => reference);
+  assert.deepEqual(await listed(), [hold.reference]);
+  const other = await reserve(daily());
+  assert.equal((await resolvePayment(1, other.reference, wrong.id, 'Wrong booking')).status, 404);
+  assert.equal((await resolvePayment(1, hold.reference, wrong.id, 'Refunded in Razorpay')).status, 200);
+  assert.equal((await resolvePayment(1, hold.reference, wrong.id, 'Again')).status, 409);
+  await reconcileOrder(orderId);
+  assert.deepEqual(await listed(), []);
+  assert.equal((await findBookings('', false)).problems, 0);
+  const [payment] = (await readOfficeBooking(hold.reference))!.payments;
+  assert.equal(Date.parse(payment.at), 1_800_000_000_000);
+  assert.deepEqual([payment.issue, payment.note, payment.resolvedBy], ['AMOUNT_MISMATCH', 'Refunded in Razorpay', 'a@example.test']);
+});
+
+test('the export holds paid bookings only and cannot run formulas', { skip }, async () => {
+  const hold = await reserve(daily(2), guest({ name: '=HYPERLINK("x")', mobile: '+919876501234' }));
+  const unpaid = await reserve(daily());
+  await simulatePayment(hold.token);
+  const csv = await exportBookings(1);
+  assert.equal(csv.charCodeAt(0), 0xFEFF);
+  assert.ok(csv.includes(hold.reference) && !csv.includes(unpaid.reference));
+  assert.ok(csv.includes('"\'=HYPERLINK(""x"")"') && csv.includes('"\'+919876501234"') && csv.includes('"1000.00"'));
+  assert.ok(!csv.includes(hold.token));
+  assert.equal(csv.trim().split('\r\n').length, 2);
+  assert.deepEqual(['a,"b"', ' @x', null, 5].map(csvCell), ['"a,""b"""', '"\' @x"', '""', '"5"']);
+});
+
+test('scanner accounts are created with a one-time password and lose access at once when changed', { skip }, async () => {
+  const created = await createScanner(1, ' Gate1@Example.test ');
+  assert.deepEqual([created.status, created.email], [201, 'gate1@example.test']);
+  assert.match(created.password!, /^([2-9A-HJKMNP-Z]{4}-){3}[2-9A-HJKMNP-Z]{4}$/);
+  assert.equal((await createScanner(1, 'gate1@example.test')).status, 409);
+  assert.equal((await createScanner(1, 'not an email')).status, 400);
+  const { id } = (await listStaff()).find(({ email }) => email === 'gate1@example.test')!;
+  const stored = async () => (await database().query<any[]>('SELECT password_hash AS hash FROM staff WHERE id = ?', [id]))[0][0].hash;
+  assert.equal(await verifyPassword(created.password!, await stored()), true);
+
+  const phone = await asStaff(id);
+  assert.equal((await getStaff(phone))?.role, 'SCANNER');
+  const changed = await updateScanner(1, id, 'password');
+  assert.equal(await getStaff(phone), undefined);
+  assert.equal(await verifyPassword(created.password!, await stored()), false);
+  assert.equal(await verifyPassword(changed.password!, await stored()), true);
+  const next = await asStaff(id);
+  await updateScanner(1, id, 'off');
+  assert.equal(await getStaff(next), undefined);
+  await updateScanner(1, id, 'on');
+  assert.equal(await getStaff(next), undefined);
+  assert.equal((await updateScanner(1, 1, 'off')).status, 404);
+  const log = JSON.stringify(await history());
+  assert.ok(!log.includes(created.password!) && !log.includes(changed.password!));
+});
+
+test('scanner accounts, signed-out visitors and other sites cannot use the office tools', { skip }, async () => {
+  const hold = await reserve(daily());
+  await simulatePayment(hold.token);
+  const params = { params: Promise.resolve({ reference: hold.reference }) };
+  const signedOut = (body?: object) => new Request('http://localhost:3000/api', { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { origin: 'http://localhost:3000' } });
+  const block = { action: 'block', ticket: 1, reason: 'Not allowed' };
+  const calls: [(request: Request) => Promise<Response>, object?][] = [
+    [searchRoute, { search: '' }], [exportRoute], [staffRoute], [staffCreate, { email: 'x@example.test' }], [staffChange, { id: 2, change: 'off' }],
+    [(request) => bookingRoute(request, params)], [(request) => bookingAction(request, params), block],
+  ];
+  for (const [call, body] of calls) {
+    assert.equal((await call(signedOut(body))).status, 401);
+    assert.equal((await call(await asStaff(2, body))).status, 403);
+    if (body) assert.equal((await call(await asStaff(1, body, 'https://evil.example'))).status, 403);
+  }
+  assert.equal((await listStaff()).length, 2);
+  assert.equal((await readOfficeBooking(hold.reference))!.tickets[0].status, 'VALID');
+  assert.equal((await searchRoute(await asStaff(1, { search: '' }))).status, 200);
 });

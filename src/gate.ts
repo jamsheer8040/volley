@@ -1,6 +1,7 @@
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { allowAttempt, attemptsUsed } from './attempt-limit.ts';
-import { database } from './db.ts';
+import { recordAudit } from './audit.ts';
+import { database, inTransaction } from './db.ts';
 import { localDate } from './schedule.ts';
 import { testPaymentsEnabled } from './test-payments.ts';
 import { codeHash, qrHash } from './ticket-keys.ts';
@@ -138,23 +139,14 @@ export async function gateSummary(staffId: number, testDate?: string) {
 }
 
 export async function setManualCode(staffId: number, enabled: boolean) {
-  const connection = await database().getConnection();
-  try {
-    await connection.beginTransaction();
+  return await inTransaction(async (connection) => {
     const [[tournament]] = await connection.query<Tournament[]>(
       'SELECT id, manual_code_enabled AS manualCode FROM tournaments WHERE active_slot = 1 FOR UPDATE',
     );
     if (tournament && Boolean(tournament.manualCode) !== enabled) {
       await connection.execute('UPDATE tournaments SET manual_code_enabled = ? WHERE id = ?', [enabled, tournament.id]);
-      await connection.execute('INSERT INTO audit_log (staff_id, action, details, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))',
-        [staffId, 'manual_code_changed', JSON.stringify({ tournamentId: tournament.id, enabled })]);
+      await recordAudit(connection, staffId, 'manual_code_changed', { tournamentId: tournament.id, enabled });
     }
-    await connection.commit();
     return Boolean(tournament);
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+  });
 }

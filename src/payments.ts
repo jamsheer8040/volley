@@ -69,7 +69,7 @@ export async function applyPayments(holdId: string, payments: readonly GatewayPa
       // Checks can finish out of order, so a captured payment never goes back to an earlier state.
       await connection.execute(`
         INSERT INTO payments (id, hold_id, amount_paise, currency, status, method, provider_created_at, recorded_at)
-        VALUES (?, ?, ?, ?, ?, ?, FROM_UNIXTIME(0) + INTERVAL ? SECOND, UTC_TIMESTAMP(3))
+        VALUES (?, ?, ?, ?, ?, ?, TIMESTAMP('1970-01-01') + INTERVAL ? SECOND, UTC_TIMESTAMP(3))
         ON DUPLICATE KEY UPDATE
           status = IF(status = 'refunded' OR (status = 'captured' AND ? <> 'refunded'), status, ?), method = ?
       `, [payment.id, holdId, payment.amount, payment.currency, payment.status, payment.method ?? null, payment.created_at,
