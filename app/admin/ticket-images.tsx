@@ -59,9 +59,17 @@ async function drawTickets(set: TicketSet): Promise<Picture[]> {
   return set.tickets.map((_, index) => drawTicket(set, index, background));
 }
 
-export default function TicketImages({ preview, pdfUrl }: { preview: TicketSet; pdfUrl: string }) {
+export default function TicketImages({ preview, pdf, pdfError }: { preview: TicketSet; pdf?: File; pdfError: string }) {
   const [images, setImages] = useState<Picture[]>();
   const [failed, setFailed] = useState(false);
+  const [pdfUrl, setPdfUrl] = useState('');
+
+  useEffect(() => {
+    if (!pdf) return setPdfUrl('');
+    const url = URL.createObjectURL(pdf);
+    setPdfUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [pdf]);
 
   useEffect(() => {
     let current = true;
@@ -74,7 +82,8 @@ export default function TicketImages({ preview, pdfUrl }: { preview: TicketSet; 
   return <>
     <h3>Ticket preview</h3>
     <p>{preview.tickets.length === 1 ? 'Download the ticket' : `Download all ${preview.tickets.length} tickets in one PDF, or each one`} as a file to send it yourself. Each QR code lets one person in, so send it only to the customer.</p>
-    <a className="admin-download" href={pdfUrl} download>Download PDF ↓</a>
+    {pdf && pdfUrl && <a className="admin-download" href={pdfUrl} download={pdf.name}>Download PDF ↓</a>}
+    {!pdf && (pdfError ? <p className="admin-error">{pdfError}</p> : <p>Preparing the PDF…</p>)}
     {failed && <p className="admin-error">The preview could not be made. Use the PDF instead.</p>}
     {images && <ul className="ticket-images">{images.map(({ number, url }) => <li key={number}>
       <img src={url} alt={`Ticket ${number} with its QR code`} width={width} height={height} />

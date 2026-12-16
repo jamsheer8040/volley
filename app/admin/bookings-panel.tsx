@@ -54,24 +54,29 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
   const [link, setLink] = useState('');
   const [preview, setPreview] = useState<TicketSet>();
   const [pdf, setPdf] = useState<File>();
-  const pdfUrl = link && `/api/bookings/${new URL(link).pathname.split('/').pop()}/tickets`;
+  const [pdfError, setPdfError] = useState('');
 
   const find = async (next: BookingFilter) => {
     setFound(await request<Found>(api, 'POST', { search, filter: next }));
     setFilter(next);
   };
-  const clearLink = () => { setLink(''); setPreview(undefined); setPdf(undefined); };
+  const clearLink = () => { setLink(''); setPreview(undefined); setPdf(undefined); setPdfError(''); };
   // The customer's private link, ready to send. Issuing tickets fetches it straight away.
   const getLink = async (reference: string) => {
     const result = await request<{ link: string; preview: TicketSet }>(`${api}/${reference}`, 'POST', { action: 'link' });
     setLink(result.link);
     setPreview(result.preview);
     await open(reference);
-    // Only phones and some browsers can share files, and they need the file ready before the tap.
-    if (!navigator.canShare) return;
-    const response = await fetch(`/api/bookings/${new URL(result.link).pathname.split('/').pop()}/tickets`);
-    const file = response.ok && new File([await response.blob()], `tickets-${reference}.pdf`, { type: 'application/pdf' });
-    if (file && navigator.canShare({ files: [file] })) setPdf(file);
+    // The page gets the PDF itself. Sharing needs the file before the tap, and browsers can refuse a separate download.
+    setPdf(undefined);
+    setPdfError('');
+    try {
+      const response = await fetch(`/api/bookings/${new URL(result.link).pathname.split('/').pop()}/tickets`);
+      if (response.ok) setPdf(new File([await response.blob()], `tickets-${reference}.pdf`, { type: 'application/pdf' }));
+      else setPdfError((await response.json().catch(() => null))?.error ?? 'The PDF could not be made. Try again.');
+    } catch {
+      setPdfError('The PDF could not be loaded. Check the connection and open the booking again.');
+    }
   };
   const open = async (reference: string) => setBooking((await request<{ booking: BookingDetail }>(`${api}/${reference}`)).booking);
   // Right after sign-in the page is still busy, so wait for it before the first load.
@@ -179,10 +184,10 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
           <input readOnly aria-label="Ticket link" value={link} onFocus={(event) => event.target.select()} />
           <div className="admin-links">
             <button type="button" onClick={() => void run(async () => { await navigator.clipboard.writeText(link); setNotice('Ticket link copied.'); })}>Copy link</button>
-            {pdf && <button type="button" onClick={() => { navigator.share({ files: [pdf] }).catch(() => {}); }}>Share ticket PDF</button>}
+            {pdf && navigator.canShare?.({ files: [pdf] }) && <button type="button" onClick={() => { navigator.share({ files: [pdf] }).catch(() => {}); }}>Share ticket PDF</button>}
             {booking.email && <a href={`mailto:${encodeURIComponent(booking.email)}?subject=${encodeURIComponent('Your volleyball tickets ' + booking.reference)}&body=${encodeURIComponent(message)}`}>Open email ↗</a>}
           </div>
-          {preview && <TicketImages preview={preview} pdfUrl={pdfUrl} />}
+          {preview && <TicketImages preview={preview} pdf={pdf} pdfError={pdfError} />}
         </>}
       </div>}
 
