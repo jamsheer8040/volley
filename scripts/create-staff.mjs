@@ -3,8 +3,8 @@ import { hashPassword } from '../src/password.ts';
 
 const [, , rawEmail, role] = process.argv;
 const email = rawEmail?.trim().toLowerCase();
-if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !['ADMIN', 'SCANNER'].includes(role)) {
-  throw new Error('Usage: npm run staff:create -- email@example.com ADMIN|SCANNER');
+if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !['ADMIN', 'SCANNER', 'ISSUER'].includes(role)) {
+  throw new Error('Usage: npm run staff:create -- email@example.com ADMIN|SCANNER|ISSUER');
 }
 let input = '';
 process.stdin.setEncoding('utf8');

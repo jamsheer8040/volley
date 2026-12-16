@@ -36,7 +36,9 @@ function CategoryIcon({ category }: { category: Category }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={paths[category]} /></svg>;
 }
 
-export default function TicketSelector({ catalog, checkoutEnabled = false }: { catalog?: Catalog | null; checkoutEnabled?: boolean }) {
+type Props = { catalog?: Catalog | null; checkoutEnabled?: boolean; byWhatsapp?: boolean; ticketLimit?: number; testMode?: boolean };
+
+export default function TicketSelector({ catalog, checkoutEnabled = false, byWhatsapp = false, ticketLimit = 99, testMode = false }: Props) {
   const [type, setType] = useState<'daily' | 'season'>('daily');
   const [day, setDay] = useState(0);
   const [selection, setSelection] = useState<{ category: Category; count: number }>();
@@ -117,7 +119,7 @@ export default function TicketSelector({ catalog, checkoutEnabled = false }: { c
           {options.map((category) => {
             const quantity = selection?.category === category.name ? count : 0;
             const { offer } = category;
-            const limit = Math.min(offer.remaining, 99);
+            const limit = Math.min(offer.remaining, ticketLimit);
             return <article className={`option ${category.name.toLowerCase()}`} key={category.name}>
               <span className="category-icon"><CategoryIcon category={category.name} /></span>
               <div className="option-info">
@@ -149,12 +151,12 @@ export default function TicketSelector({ catalog, checkoutEnabled = false }: { c
           <p className="eyebrow">Total payable</p>
           <p className="total" aria-live="polite">{money.format(total)}</p>
           <button type="button" className="checkout" disabled={!count} onClick={() => dialog.current?.showModal()}>{activeHold ? 'View reservation' : 'Get your tickets'} <span aria-hidden="true">↗</span></button>
-          <p className="booking-note">{preview ? 'Sample prices · Payments are not enabled' : checkoutEnabled ? 'Test reservations only' : 'Checkout is not open yet'}</p>
+          <p className="booking-note">{preview ? 'Sample prices · Payments are not enabled' : !checkoutEnabled ? 'Checkout is not open yet' : testMode ? 'Test reservations only' : byWhatsapp ? `Order on WhatsApp · Up to ${ticketLimit} tickets` : 'You pay on the next page'}</p>
         </aside>
       </div>
       <dialog ref={dialog} aria-labelledby="review-title">
         <CheckoutReview key={JSON.stringify([type, day, selection?.category, count])}
-          enabled={checkoutEnabled} type={type} category={selection?.category} quantity={count}
+          enabled={checkoutEnabled} byWhatsapp={byWhatsapp} testMode={testMode} type={type} category={selection?.category} quantity={count}
           unitPricePaise={chosen?.offer.pricePaise ?? 0} coveredDates={coveredDates}
           displayDates={dates} onHoldChange={setActiveHold} />
       </dialog>

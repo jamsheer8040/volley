@@ -3,6 +3,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ticketCategories, type Category } from '../../src/inventory.ts';
 import BookingsPanel from './bookings-panel';
+import IssuePanel from './issue-panel';
+import PaymentSettingsPanel from './payment-settings-panel';
 import { formatDate, request, RequestError } from './request.ts';
 import StaffPanel from './staff-panel';
 
@@ -11,10 +13,11 @@ type MatchDay = { date: string; gateOpen: string | null; gateClose: string | nul
 type SeasonRow = { category: Category; pricePaise: number; salesOpen: number | boolean };
 type DailyRow = SeasonRow & { date: string; capacity: number; printedReserved: number };
 type AdminData = { tournament: Tournament | null; days: MatchDay[]; daily: DailyRow[]; season: SeasonRow[]; manualCode: boolean };
-type Role = 'ADMIN' | 'SCANNER';
+type Role = 'ADMIN' | 'SCANNER' | 'ISSUER';
 const staffApi = '/api/staff/session';
 const adminApi = '/api/admin';
-const tabs = { bookings: 'Bookings', staff: 'Scanner accounts', setup: 'Tournament setup' };
+const tabs = { bookings: 'Bookings', issue: 'Issue tickets', staff: 'Staff accounts', payments: 'Payment settings', setup: 'Tournament setup' };
+type Tab = keyof typeof tabs;
 
 async function loadAdmin(): Promise<AdminData> {
   const [{ tournament }, { days }, { daily, season }, { manualCode }] = await Promise.all([
@@ -69,7 +72,8 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
   const [busy, setBusy] = useState(false);
   const [data, setData] = useState<AdminData>();
   const [date, setDate] = useState('');
-  const [tab, setTab] = useState<keyof typeof tabs>('bookings');
+  const [tab, setTab] = useState<Tab>('bookings');
+  const [opened, setOpened] = useState<string>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -125,16 +129,27 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
   const usableDays = data?.days.filter((day) => day.status !== 'CANCELLED') ?? [];
   const activeDay = usableDays.find((day) => day.date === date) ?? usableDays[0];
 
+  const show = (key: Tab, reference?: string) => { setTab(key); setOpened(reference); setError(''); setNotice(''); };
+  const tabBar = (keys: Tab[]) => (
+    <nav className="admin-tabs" aria-label="Admin sections">{keys.map((key) =>
+      <button key={key} type="button" aria-pressed={tab === key} disabled={busy} onClick={() => show(key)}>{tabs[key]}</button>)}
+    </nav>
+  );
+  const sales = <>
+    {tab === 'bookings' && <BookingsPanel busy={busy} run={run} setNotice={setNotice} admin={role === 'ADMIN'} initial={opened} />}
+    {tab === 'issue' && <IssuePanel busy={busy} run={run} onIssued={(reference) => show('bookings', reference)} />}
+  </>;
+
   return (
     <main className="admin-shell">
       <header className="admin-top">
         <div><p className="eyebrow">Courtside</p><h1>Tournament admin</h1></div>
         <div className="admin-links">
           <a href="/">Public ticket page ↗</a>
-          <a href="/scan">Gate scanner ↗</a>
+          {role !== 'ISSUER' && <a href="/scan">Gate scanner ↗</a>}
           {role && <button type="button" disabled={busy} onClick={() => void run(async () => {
             await request(staffApi, 'DELETE');
-            setRole(undefined); setData(undefined); setDate('');
+            setRole(undefined); setData(undefined); setDate(''); show('bookings');
           })}>Sign out</button>}
         </div>
       </header>
@@ -158,7 +173,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
             </fieldset>
           </form>
         </Panel>
-      ) : role !== 'ADMIN' ? (
+      ) : role === 'ISSUER' ? <>{tabBar(['bookings', 'issue'])}{sales}</> : role !== 'ADMIN' ? (
         <Panel title="Admin account required"><p>This account has scanner access. Sign out and use a tournament admin account.</p></Panel>
       ) : !data ? (
         <Panel title="Tournament settings"><button type="button" disabled={busy} onClick={() => void run(async () => setData(await loadAdmin()))}>Load settings</button></Panel>
@@ -184,11 +199,9 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
         </Panel>
       ) : (
         <>
-          <nav className="admin-tabs" aria-label="Admin sections">{(Object.keys(tabs) as (keyof typeof tabs)[]).map((key) =>
-            <button key={key} type="button" aria-pressed={tab === key} disabled={busy}
-              onClick={() => { setTab(key); setError(''); setNotice(''); }}>{tabs[key]}</button>)}
-          </nav>
-          {tab === 'bookings' && <BookingsPanel busy={busy} run={run} setNotice={setNotice} />}
+          {tabBar(Object.keys(tabs) as Tab[])}
+          {sales}
+          {tab === 'payments' && <PaymentSettingsPanel busy={busy} run={run} setNotice={setNotice} />}
           {tab === 'staff' && <StaffPanel busy={busy} run={run} setNotice={setNotice} />}
           {tab === 'setup' && <>
           <Panel title={data.tournament.name}>

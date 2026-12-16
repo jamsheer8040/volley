@@ -2,6 +2,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { recordAudit } from './audit.ts';
 import { bookingToken } from './booking-keys.ts';
 import type { BookingStatus } from './bookings.ts';
+import type { Channel } from './checkout-holds.ts';
 import { database, inTransaction } from './db.ts';
 import type { Category } from './inventory.ts';
 import { reconcileOrder } from './payments.ts';
@@ -9,25 +10,27 @@ import { razorpayReady } from './razorpay.ts';
 
 export type BookingSummary = {
   reference: string; status: BookingStatus; name: string; email: string; mobile: string; category: Category;
-  type: 'daily' | 'season'; quantity: number; amountPaise: number; createdAt: string; problems: number; test: boolean;
+  type: 'daily' | 'season'; quantity: number; amountPaise: number; createdAt: string; problems: number; test: boolean; channel: Channel;
 };
 export type BookingDetail = BookingSummary & {
-  paidAt: string | null; dates: string[]; timeZone: string; canCheck: boolean;
+  paidAt: string | null; expiresAt: string; dates: string[]; timeZone: string; canCheck: boolean;
   tickets: { sequence: number; status: 'VALID' | 'BLOCKED'; entries: { date: string; at: string; staff: string }[] }[];
   payments: {
     id: string; amountPaise: number; currency: string; status: string; method: string | null; issue: string | null;
     at: string; resolvedAt: string | null; resolvedBy: string | null; note: string | null;
+    recordedBy: string | null; bankReference: string | null;
   }[];
   history: { action: string; at: string; staff: string; ticket: number | null; reason: string | null }[];
 };
 
+export type BookingFilter = 'all' | 'orders' | 'problems';
 export const searchLimit = 50;
 const utc = (value: string) => value.replace(' ', 'T') + 'Z';
 const isReference = (value: string) => /^SV[2-9A-HJKMNP-Z]{8}$/.test(value);
 
 const summary = `
   SELECT b.hold_id AS holdId, b.gateway_order_id AS orderId, b.reference, b.amount_paise AS amountPaise,
-    b.created_at AS createdAt, b.paid_at AS paidAt,
+    b.created_at AS createdAt, b.paid_at AS paidAt, b.channel, ch.expires_at AS expiresAt,
     IF(b.status = 'PENDING_PAYMENT' AND ch.expires_at <= UTC_TIMESTAMP(3), 'EXPIRED', b.status) AS status,
     cg.name, cg.email, cg.mobile, ch.category, ch.ticket_type AS type, ch.quantity, t.time_zone AS timeZone,
     (SELECT COUNT(*) FROM payments AS p WHERE p.hold_id = b.hold_id AND p.issue IS NOT NULL AND p.resolved_at IS NULL) AS problems,
@@ -40,11 +43,14 @@ type SummaryRow = RowDataPacket & Omit<BookingDetail, 'test'> & { holdId: string
 const toSummary = (row: SummaryRow): BookingSummary => ({
   reference: row.reference, status: row.status, name: row.name, email: row.email, mobile: row.mobile, category: row.category,
   type: row.type, quantity: row.quantity, amountPaise: Number(row.amountPaise), createdAt: utc(row.createdAt),
-  problems: Number(row.problems), test: Boolean(row.test),
+  problems: Number(row.problems), test: Boolean(row.test), channel: row.channel,
 });
 
+// Ticket issuers only see WhatsApp orders and tickets sold by staff, not online customers.
+const manualOnly = "AND b.channel <> 'ONLINE'";
+
 // Searches a reference, ticket number, name, email or mobile. No search text lists the latest bookings.
-export async function findBookings(search: string, problemsOnly: boolean) {
+export async function findBookings(search: string, filter: BookingFilter, issuer = false) {
   const text = search.trim();
   const conditions: string[] = [], values: string[] = [];
   if (text) {
@@ -58,23 +64,26 @@ export async function findBookings(search: string, problemsOnly: boolean) {
     if (/^\d{4,15}$/.test(digits)) { conditions.push('cg.mobile LIKE ?'); values.push('%' + digits.slice(-10) + '%'); }
   }
   const [rows] = await database().execute<SummaryRow[]>(`
-    SELECT * FROM (${summary} ${conditions.length ? `AND (${conditions.join(' OR ')})` : ''}) AS found
-    ${problemsOnly ? 'WHERE problems > 0' : ''} ORDER BY createdAt DESC LIMIT ${searchLimit + 1}
+    SELECT * FROM (${summary} ${issuer ? manualOnly : ''} ${conditions.length ? `AND (${conditions.join(' OR ')})` : ''}) AS found
+    ${{ all: '', problems: 'WHERE problems > 0', orders: "WHERE channel = 'WHATSAPP' AND status = 'PENDING_PAYMENT'" }[filter]} ORDER BY createdAt DESC LIMIT ${searchLimit + 1}
   `, values);
   const [[{ problems }]] = await database().query<(RowDataPacket & { problems: number })[]>(`
     SELECT COUNT(DISTINCT p.hold_id) AS problems FROM payments AS p JOIN checkout_holds AS ch ON ch.id = p.hold_id
     JOIN tournaments AS t ON t.id = ch.tournament_id WHERE t.active_slot = 1 AND p.issue IS NOT NULL AND p.resolved_at IS NULL
   `);
-  return { bookings: rows.slice(0, searchLimit).map(toSummary), more: rows.length > searchLimit, problems };
+  const [[{ orders }]] = await database().query<(RowDataPacket & { orders: number })[]>(
+    `SELECT COUNT(*) AS orders FROM (${summary} AND b.channel = 'WHATSAPP') AS found WHERE status = 'PENDING_PAYMENT'`,
+  );
+  return { bookings: rows.slice(0, searchLimit).map(toSummary), more: rows.length > searchLimit, problems, orders };
 }
 
-async function findOne(reference: string) {
+async function findOne(reference: string, issuer = false) {
   if (!isReference(reference)) return undefined;
-  return (await database().execute<SummaryRow[]>(summary + ' AND b.reference = ?', [reference]))[0][0];
+  return (await database().execute<SummaryRow[]>(`${summary} ${issuer ? manualOnly : ''} AND b.reference = ?`, [reference]))[0][0];
 }
 
-export async function readOfficeBooking(reference: string): Promise<BookingDetail | null> {
-  const row = await findOne(reference);
+export async function readOfficeBooking(reference: string, issuer = false): Promise<BookingDetail | null> {
+  const row = await findOne(reference, issuer);
   if (!row) return null;
   const rows = async (sql: string) => (await database().execute<RowDataPacket[]>(sql, [row.holdId]))[0];
   const [days, tickets, entries, payments, history] = await Promise.all([
@@ -84,13 +93,14 @@ export async function readOfficeBooking(reference: string): Promise<BookingDetai
       FROM admissions AS a JOIN tickets ON tickets.id = a.ticket_id JOIN match_days AS md ON md.id = a.match_day_id
       JOIN staff ON staff.id = a.staff_id WHERE tickets.hold_id = ? ORDER BY a.admitted_at`),
     rows(`SELECT p.id, p.amount_paise AS amountPaise, p.currency, p.status, p.method, p.issue, p.provider_created_at AS at,
-        p.resolved_at AS resolvedAt, staff.email AS resolvedBy, p.resolution_note AS note
-      FROM payments AS p LEFT JOIN staff ON staff.id = p.resolved_by WHERE p.hold_id = ? ORDER BY p.provider_created_at`),
+        p.resolved_at AS resolvedAt, staff.email AS resolvedBy, p.resolution_note AS note,
+        receiver.email AS recordedBy, p.bank_reference AS bankReference
+      FROM payments AS p LEFT JOIN staff ON staff.id = p.resolved_by LEFT JOIN staff AS receiver ON receiver.id = p.recorded_by WHERE p.hold_id = ? ORDER BY p.provider_created_at`),
     rows(`SELECT a.action, a.created_at AS at, staff.email AS staff, a.details
       FROM audit_log AS a JOIN staff ON staff.id = a.staff_id WHERE a.hold_id = ? ORDER BY a.id DESC`),
   ]);
   return {
-    ...toSummary(row), paidAt: row.paidAt && utc(row.paidAt), timeZone: row.timeZone, dates: days.map(({ date }) => date),
+    ...toSummary(row), paidAt: row.paidAt && utc(row.paidAt), expiresAt: utc(row.expiresAt), timeZone: row.timeZone, dates: days.map(({ date }) => date),
     canCheck: Boolean(row.orderId) && razorpayReady(),
     tickets: tickets.map(({ sequence, status }) => ({
       sequence, status, entries: entries.filter((entry) => entry.sequence === sequence).map(({ date, at, staff }) => ({ date, at: utc(at), staff })),
@@ -109,8 +119,8 @@ export type OfficeResult = { status: number; error?: string; link?: string };
 const missing: OfficeResult = { status: 404, error: 'Booking not found.' };
 
 // The customer's own private link. It opens the same tickets, so nothing new is created.
-export async function ticketLink(staffId: number, reference: string): Promise<OfficeResult> {
-  const booking = await findOne(reference);
+export async function ticketLink(staffId: number, reference: string, issuer = false): Promise<OfficeResult> {
+  const booking = await findOne(reference, issuer);
   if (!booking) return missing;
   return await inTransaction(async (connection) => {
     const [[{ valid }]] = await connection.execute<RowDataPacket[]>("SELECT COUNT(*) AS valid FROM tickets WHERE hold_id = ? AND status = 'VALID'", [booking.holdId]);
@@ -142,6 +152,7 @@ export function parseReason(value: unknown) {
 export async function setTicketBlocked(staffId: number, reference: string, sequence: unknown, blocked: boolean, reason: string): Promise<OfficeResult> {
   const booking = await findOne(reference);
   if (!booking) return missing;
+  if (booking.status === 'CANCELLED') return { status: 409, error: 'This booking was cancelled.' };
   if (!Number.isInteger(sequence)) return { status: 404, error: 'Ticket not found.' };
   return await inTransaction(async (connection) => {
     // The gate locks the same row, so a scan sees the ticket either before or after this change.
@@ -181,17 +192,18 @@ export function csvCell(value: unknown) {
   return `"${(/^\s*[=+\-@\t\r]/.test(text) ? "'" + text : text).replaceAll('"', '""')}"`;
 }
 
-// Paid bookings and payment problems. Reservations that were never paid are left out.
+// Paid bookings, cancelled sales and payment problems. Reservations that were never paid are left out.
 export async function exportBookings(staffId: number) {
   const [rows] = await database().query<(SummaryRow & RowDataPacket)[]>(`
-    SELECT s.*, p.id AS paymentId, p.method,
+    SELECT s.*, p.id AS paymentId, p.method, p.bank_reference AS bankReference,
+      (SELECT email FROM staff WHERE staff.id = p.recorded_by) AS issuedBy,
       (SELECT GROUP_CONCAT(md.local_date ORDER BY md.local_date SEPARATOR ' ') FROM checkout_hold_days AS hd
         JOIN match_days AS md ON md.id = hd.match_day_id WHERE hd.hold_id = s.holdId) AS days,
       (SELECT COUNT(*) FROM tickets WHERE tickets.hold_id = s.holdId AND tickets.status = 'BLOCKED') AS blocked,
       (SELECT COUNT(*) FROM admissions JOIN tickets ON tickets.id = ticket_id WHERE tickets.hold_id = s.holdId) AS entries,
       (SELECT GROUP_CONCAT(issue ORDER BY provider_created_at SEPARATOR ' ') FROM payments
         WHERE payments.hold_id = s.holdId AND resolved_at IS NULL) AS openIssues
-    FROM (${summary} AND b.status IN ('PAID', 'PAYMENT_EXCEPTION')) AS s
+    FROM (${summary} AND (b.status IN ('PAID', 'PAYMENT_EXCEPTION') OR (b.status = 'CANCELLED' AND b.paid_at IS NOT NULL))) AS s
     LEFT JOIN bookings ON bookings.hold_id = s.holdId LEFT JOIN payments AS p ON p.id = bookings.fulfilled_payment_id
     ORDER BY s.createdAt
   `);
@@ -199,9 +211,9 @@ export async function exportBookings(staffId: number) {
   const local = (value: string | null, timeZone: string) => value
     ? new Date(utc(value)).toLocaleString('sv-SE', { timeZone, dateStyle: 'short', timeStyle: 'short' }) : '';
   const header = ['Reference', 'Status', 'Booked at', 'Paid at', 'Name', 'Email', 'Mobile', 'Category', 'Ticket type', 'Match days',
-    'Tickets', 'Booking total (INR)', 'Payment ID', 'Payment method', 'Open payment problems', 'Blocked tickets', 'Entries', 'Test booking'];
+    'Tickets', 'Booking total (INR)', 'Sold through', 'Issued by', 'Payment ID', 'Payment method', 'Bank reference', 'Open payment problems', 'Blocked tickets', 'Entries', 'Test booking'];
   const lines = rows.map((row) => [row.reference, row.status, local(row.createdAt, row.timeZone), local(row.paidAt, row.timeZone), row.name, row.email,
-    row.mobile, row.category, row.type, row.days, row.quantity, (Number(row.amountPaise) / 100).toFixed(2), row.paymentId, row.method, row.openIssues,
+    row.mobile, row.category, row.type, row.days, row.quantity, (Number(row.amountPaise) / 100).toFixed(2), row.channel, row.issuedBy, row.paymentId, row.method, row.bankReference, row.openIssues,
     row.blocked, row.entries, row.test ? 'YES' : 'NO']);
   // The first character tells Excel the file is UTF-8, so Malayalam names open correctly.
   return '﻿' + [header, ...lines].map((line) => line.map(csvCell).join(',')).join('\r\n') + '\r\n';

@@ -8,7 +8,7 @@ export function database() {
   return pool ??= mysql.createPool({ uri: url, dateStrings: true, connectionLimit: 10 });
 }
 
-type ActiveTournament = RowDataPacket & { id: number; timeZone: string };
+export type ActiveTournament = RowDataPacket & { id: number; timeZone: string; mode: 'ONLINE' | 'WHATSAPP' };
 
 export async function inTransaction<T>(run: (connection: PoolConnection) => Promise<T>) {
   const connection = await database().getConnection();
@@ -31,7 +31,7 @@ export async function withActiveTournamentLock<T>(
 ) {
   return await inTransaction(async (connection) => {
     const [[tournament]] = await connection.query<ActiveTournament[]>(`
-      SELECT id, time_zone AS timeZone FROM tournaments WHERE active_slot = 1 FOR UPDATE
+      SELECT id, time_zone AS timeZone, order_mode AS mode FROM tournaments WHERE active_slot = 1 FOR UPDATE
     `);
     return tournament ? await run(connection, tournament) : undefined;
   });

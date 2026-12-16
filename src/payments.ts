@@ -20,7 +20,7 @@ export async function startPayment(token: string) {
     SELECT b.hold_id AS holdId, b.gateway_order_id AS orderId, b.status, b.amount_paise AS amountPaise, b.currency,
       b.reference, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(3), ch.expires_at) AS secondsLeft, cg.name, cg.email, cg.mobile
     FROM bookings AS b JOIN checkout_holds AS ch ON ch.id = b.hold_id JOIN checkout_guests AS cg ON cg.hold_id = b.hold_id
-    WHERE b.access_hash = ?
+    WHERE b.access_hash = ? AND b.channel = 'ONLINE'
   `, [tokenHash(token)]))[0][0];
   let booking = await find();
   if (!booking) return { status: 404, error: 'Booking not found.' };
@@ -50,18 +50,24 @@ export async function reconcileOrder(orderId: string) {
 }
 
 type LockedBooking = RowDataPacket & {
+  channel: 'ONLINE' | 'WHATSAPP' | 'OFFICE';
   status: string; amountPaise: number; currency: string; fulfilledPaymentId: string | null;
   quantity: number; category: string; holdActive: number; currentUtc: string;
 };
 
+export async function lockBooking(connection: PoolConnection, holdId: string, tournamentId: number) {
+  const [[booking]] = await connection.execute<LockedBooking[]>(`
+    SELECT b.status, b.channel, b.amount_paise AS amountPaise, b.currency, b.fulfilled_payment_id AS fulfilledPaymentId,
+      ch.quantity, ch.category, ch.expires_at > UTC_TIMESTAMP(3) AS holdActive, UTC_TIMESTAMP(3) AS currentUtc
+    FROM bookings AS b JOIN checkout_holds AS ch ON ch.id = b.hold_id
+    WHERE b.hold_id = ? AND ch.tournament_id = ? FOR UPDATE
+  `, [holdId, tournamentId]);
+  return booking as LockedBooking | undefined;
+}
+
 export async function applyPayments(holdId: string, payments: readonly GatewayPayment[]) {
   const done = await withActiveTournamentLock(async (connection, tournament) => {
-    const [[booking]] = await connection.execute<LockedBooking[]>(`
-      SELECT b.status, b.amount_paise AS amountPaise, b.currency, b.fulfilled_payment_id AS fulfilledPaymentId,
-        ch.quantity, ch.category, ch.expires_at > UTC_TIMESTAMP(3) AS holdActive, UTC_TIMESTAMP(3) AS currentUtc
-      FROM bookings AS b JOIN checkout_holds AS ch ON ch.id = b.hold_id
-      WHERE b.hold_id = ? AND ch.tournament_id = ? FOR UPDATE
-    `, [holdId, tournament.id]);
+    const booking = await lockBooking(connection, holdId, tournament.id);
     if (!booking) return false;
     let { status, fulfilledPaymentId } = booking;
 
@@ -102,7 +108,7 @@ export async function applyPayments(holdId: string, payments: readonly GatewayPa
 }
 
 // The reservation ended before the payment arrived, so its places must still be free.
-async function lateIssue(connection: PoolConnection, holdId: string, booking: LockedBooking, timeZone: string): Promise<Issue | null> {
+export async function lateIssue(connection: PoolConnection, holdId: string, booking: LockedBooking, timeZone: string): Promise<Issue | null> {
   const [days] = await connection.execute<(RowDataPacket & AdmissionDay & { free: number })[]>(`
     SELECT md.local_date AS date, md.gate_close AS gateClose, md.status,
       CAST(i.capacity AS SIGNED) - CAST(i.printed_reserved AS SIGNED) - CAST(${claimedQuantity('i.match_day_id', 'i.category')} AS SIGNED) AS free
@@ -115,7 +121,7 @@ async function lateIssue(connection: PoolConnection, holdId: string, booking: Lo
   return days.every(({ free }) => Number(free) >= booking.quantity) ? null : 'SOLD_OUT';
 }
 
-async function issueTicket(connection: PoolConnection, holdId: string, sequence: number) {
+export async function issueTicket(connection: PoolConnection, holdId: string, sequence: number) {
   const id = randomUUID();
   for (let attempt = 0; attempt < 10; attempt++) {
     const code = codeHash(ticketCode(id, attempt));

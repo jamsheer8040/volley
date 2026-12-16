@@ -2,6 +2,9 @@ import TicketSelector from './ticket-selector';
 import ThemeSwitch from './theme-switch';
 import { hasAppSecret } from '../src/booking-keys.ts';
 import { readCatalog } from '../src/catalog.ts';
+import { orderTicketLimit } from '../src/hold-rules.ts';
+import { readPaymentSettings } from '../src/payment-settings.ts';
+import { testPaymentsEnabled } from '../src/test-payments.ts';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,6 +12,7 @@ const eventDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZo
 
 export default async function Home() {
   const catalog = process.env.DATABASE_URL ? await readCatalog() : undefined;
+  const byWhatsapp = Boolean(catalog) && (await readPaymentSettings())?.mode === 'WHATSAPP';
   const tournament = catalog?.tournament;
   const dateRange = tournament
     ? eventDate.formatRange(new Date(tournament.startDate), new Date(tournament.endDate))
@@ -38,7 +42,8 @@ export default async function Home() {
           <div className="hero-art" role="img" aria-label="SASC All India Volley 2027 tournament logo set" />
         </section>
         <div className="ribbon" aria-hidden="true">Rise. <span>✷</span> Spike. <span>✷</span> Conquer. <span>✷</span> Feel the energy.</div>
-        <TicketSelector catalog={catalog} checkoutEnabled={Boolean(catalog && process.env.CHECKOUT_HOLDS_ENABLED === 'true' && process.env.APP_ORIGIN && hasAppSecret())} />
+        <TicketSelector catalog={catalog} byWhatsapp={byWhatsapp} ticketLimit={byWhatsapp ? orderTicketLimit : 99} testMode={testPaymentsEnabled()}
+          checkoutEnabled={Boolean(catalog && process.env.CHECKOUT_HOLDS_ENABLED === 'true' && process.env.APP_ORIGIN && hasAppSecret())} />
       </main>
       <footer className="site-footer">
         <div><a href="#top" className="wordmark">VOLLEY<span>.</span></a><p>For the love of the game.</p></div>

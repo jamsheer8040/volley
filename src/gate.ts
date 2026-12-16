@@ -75,11 +75,11 @@ async function redeem(connection: PoolConnection, ticketId: string, gate: { id: 
     JOIN checkout_guests AS cg ON cg.hold_id = b.hold_id
     LEFT JOIN payments ON payments.id = b.fulfilled_payment_id WHERE tickets.id = ?
   `, [ticketId]);
-  if (ticket.bookingStatus !== 'PAID' || ticket.tournamentId !== gate.id || (ticket.method === 'test' && !testPaymentsEnabled())) {
+  if (!['PAID', 'CANCELLED'].includes(ticket.bookingStatus) || ticket.tournamentId !== gate.id || (ticket.method === 'test' && !testPaymentsEnabled())) {
     return { result: 'INVALID', today };
   }
   const about = { category: ticket.category, type: ticket.type, number: ticket.number, name: ticket.name, mobile: ticket.mobile, today };
-  if (ticket.status === 'BLOCKED') return { result: 'BLOCKED', ...about };
+  if (ticket.status === 'BLOCKED' || ticket.bookingStatus === 'CANCELLED') return { result: 'BLOCKED', ...about };
 
   const [days] = await connection.execute<(RowDataPacket & { id: number; date: string; status: string })[]>(`
     SELECT md.id, md.local_date AS date, md.status FROM checkout_hold_days AS chd JOIN match_days AS md ON md.id = chd.match_day_id

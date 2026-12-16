@@ -9,7 +9,7 @@ export type GuestCheckout = {
   name: string;
   mobile: string;
   email: string;
-  policyVersion: typeof checkoutPolicy.version;
+  policyVersion: string;
   expectedPricePaise: number;
   expectedDates: string[];
 };
@@ -18,7 +18,8 @@ type Input = Record<string, unknown>;
 const emailAddress = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const field = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 
-export function parseGuestCheckout(body: Input): { guest: GuestCheckout } | { error: string } {
+// Staff can leave the email out and do not accept the policy for the customer.
+export function parseGuestCheckout(body: Input, byStaff = false): { guest: GuestCheckout } | { error: string } {
   const name = field(body.name);
   const rawMobile = field(body.mobile);
   const mobile = rawMobile.replace(/[ ()-]/g, '');
@@ -27,9 +28,9 @@ export function parseGuestCheckout(body: Input): { guest: GuestCheckout } | { er
 
   if (!name || name.length > 120 || /[\x00-\x1f\x7f]/.test(name)) return { error: 'Enter a valid name.' };
   if (rawMobile.length > 30 || !/^\+?[0-9]{8,15}$/.test(mobile)) return { error: 'Enter a valid mobile number.' };
-  if (email.length > 254 || !emailAddress.test(email)) return { error: 'Enter a valid email address.' };
-  if (email !== confirmation) return { error: 'The email addresses must match.' };
-  if (body.acceptPolicy !== true || body.policyVersion !== checkoutPolicy.version) {
+  if ((email || !byStaff) && (email.length > 254 || !emailAddress.test(email))) return { error: 'Enter a valid email address.' };
+  if (!byStaff && email !== confirmation) return { error: 'The email addresses must match.' };
+  if (!byStaff && (body.acceptPolicy !== true || body.policyVersion !== checkoutPolicy.version)) {
     return { error: 'Accept the current ticket policy to continue.' };
   }
   const price = body.expectedPricePaise;
@@ -38,7 +39,7 @@ export function parseGuestCheckout(body: Input): { guest: GuestCheckout } | { er
       !Array.isArray(dates) || !dates.length || !dates.every(isCalendarDate) || new Set(dates).size !== dates.length) {
     return { error: 'Refresh the ticket selection and try again.' };
   }
-  return { guest: { name, mobile, email, policyVersion: checkoutPolicy.version, expectedPricePaise: price, expectedDates: [...dates].sort() } };
+  return { guest: { name, mobile, email, policyVersion: byStaff ? 'staff-sale' : checkoutPolicy.version, expectedPricePaise: price, expectedDates: [...dates].sort() } };
 }
 
 export function matchesGuestQuote(guest: GuestCheckout, price: number, sortedDates: readonly string[]) {

@@ -1,12 +1,13 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { database } from './db.ts';
 import { tokenHash } from './booking-keys.ts';
+import type { Channel } from './checkout-holds.ts';
 import type { Category } from './inventory.ts';
 
-export type BookingStatus = 'PENDING_PAYMENT' | 'PAID' | 'PAYMENT_EXCEPTION' | 'EXPIRED';
+export type BookingStatus = 'PENDING_PAYMENT' | 'PAID' | 'PAYMENT_EXCEPTION' | 'EXPIRED' | 'CANCELLED';
 
 export type Booking = {
-  reference: string; status: BookingStatus; name: string; email: string;
+  reference: string; status: BookingStatus; name: string; email: string; mobile: string; channel: Channel;
   category: Category; type: 'daily' | 'season'; quantity: number; amountPaise: number;
   expiresAt: string; dates: string[]; tournament: string; venue: string; timeZone: string;
   orderId: string | null; ticketCount: number; issue: 'AMOUNT_MISMATCH' | 'SOLD_OUT' | 'DATE_PASSED' | null;
@@ -19,7 +20,7 @@ export async function readBooking(token: string): Promise<Booking | null> {
   const [[row]] = await database().execute<BookingRow[]>(`
     SELECT b.hold_id AS holdId, b.reference, b.amount_paise AS amountPaise,
       IF(b.status = 'PENDING_PAYMENT' AND ch.expires_at <= UTC_TIMESTAMP(3), 'EXPIRED', b.status) AS status,
-      cg.name, cg.email, ch.category, ch.ticket_type AS type, ch.quantity, ch.expires_at AS expiresAt,
+      cg.name, cg.email, cg.mobile, b.channel, ch.category, ch.ticket_type AS type, ch.quantity, ch.expires_at AS expiresAt,
       b.gateway_order_id AS orderId,
       (SELECT COUNT(*) FROM tickets WHERE tickets.hold_id = b.hold_id) AS ticketCount,
       (SELECT issue FROM payments WHERE payments.hold_id = b.hold_id AND issue <> 'EXTRA_CHARGE' LIMIT 1) AS issue,

@@ -16,7 +16,7 @@ import { readTickets } from '../src/tickets.ts';
 import { codeHash, qrHash, ticketCode, ticketQrToken } from '../src/ticket-keys.ts';
 import { gateSummary, scanTicket, setManualCode, type ScanRequest } from '../src/gate.ts';
 import { csvCell, exportBookings, findBookings, readOfficeBooking, resolvePayment, setTicketBlocked, ticketLink } from '../src/office.ts';
-import { createScanner, listStaff, updateScanner } from '../src/staff-accounts.ts';
+import { createStaff, listStaff, updateStaff } from '../src/staff-accounts.ts';
 import { createSession, getStaff } from '../src/staff.ts';
 import { verifyPassword } from '../src/password.ts';
 import { GET as exportRoute } from '../app/api/admin/bookings/export/route.ts';
@@ -24,6 +24,11 @@ import { POST as searchRoute } from '../app/api/admin/bookings/route.ts';
 import { GET as bookingRoute, POST as bookingAction } from '../app/api/admin/bookings/[reference]/route.ts';
 import { GET as staffRoute, PATCH as staffChange, POST as staffCreate } from '../app/api/admin/staff/route.ts';
 import { checkoutPolicy, type GuestCheckout } from '../src/guest-checkout.ts';
+import { GET as settingsRoute, PUT as settingsChange } from '../app/api/admin/payment-settings/route.ts';
+import { GET as salesRoute, POST as sellRoute } from '../app/api/admin/sales/route.ts';
+import { POST as gateRoute } from '../app/api/gate/route.ts';
+import { cancelSale, issueOrder, parseManualPayment, releaseOrder, salesByStaff, sellTickets, type ManualPayment } from '../src/manual-sales.ts';
+import { parsePaymentSettings, readPaymentSettings, savePaymentSettings } from '../src/payment-settings.ts';
 
 // Needs its own database. Every table in it is dropped on each run.
 const url = process.env.TEST_DATABASE_URL;
@@ -108,7 +113,7 @@ beforeEach(async () => {
   if (!url) return;
   for (const table of ['admissions', 'scan_attempts', 'audit_log', 'attempt_limits', 'tickets', 'payments', 'bookings']) await database().query('DELETE FROM ??', [table]);
   orders.clear();
-  await database().query('UPDATE tournaments SET manual_code_enabled = FALSE');
+  await database().query("UPDATE tournaments SET manual_code_enabled = FALSE, order_mode = 'ONLINE'");
   Object.assign(process.env, { TEST_PAYMENTS_ENABLED: 'true', APP_ORIGIN: 'http://localhost:3000' });
   await database().query('DELETE FROM checkout_holds');
   await database().query('DELETE FROM staff WHERE id > 2');
@@ -400,7 +405,7 @@ test('office search finds a booking by reference, ticket number, name, email and
   const hold = await reserve(daily(2), guest({ name: 'അനു 50%_Nair', email: 'anu@example.test', mobile: '+919876501234' }));
   await reserve(daily(1), guest({ name: 'Other Person' }));
   await simulatePayment(hold.token);
-  const found = async (search: string) => (await findBookings(search, false)).bookings.map(({ reference }) => reference);
+  const found = async (search: string) => (await findBookings(search, 'all')).bookings.map(({ reference }) => reference);
   for (const search of [hold.reference, hold.reference.toLowerCase(), hold.reference + '-02', 'അനു', '50%_n', 'ANU@example', '98765 01234', '+91 98765-01234', '09876501234']) {
     assert.deepEqual(await found(search), [hold.reference], search);
   }
@@ -447,7 +452,7 @@ test('payment problems stay listed until the office settles them with a note', {
   const orderId = await openOrder(hold.token);
   const wrong = charge(orderId, { amount: 100 });
   await reconcileOrder(orderId);
-  const listed = async () => (await findBookings('', true)).bookings.map(({ reference }) => reference);
+  const listed = async () => (await findBookings('', 'problems')).bookings.map(({ reference }) => reference);
   assert.deepEqual(await listed(), [hold.reference]);
   const other = await reserve(daily());
   assert.equal((await resolvePayment(1, other.reference, wrong.id, 'Wrong booking')).status, 404);
@@ -455,7 +460,7 @@ test('payment problems stay listed until the office settles them with a note', {
   assert.equal((await resolvePayment(1, hold.reference, wrong.id, 'Again')).status, 409);
   await reconcileOrder(orderId);
   assert.deepEqual(await listed(), []);
-  assert.equal((await findBookings('', false)).problems, 0);
+  assert.equal((await findBookings('', 'all')).problems, 0);
   const [payment] = (await readOfficeBooking(hold.reference))!.payments;
   assert.equal(Date.parse(payment.at), 1_800_000_000_000);
   assert.deepEqual([payment.issue, payment.note, payment.resolvedBy], ['AMOUNT_MISMATCH', 'Refunded in Razorpay', 'a@example.test']);
@@ -475,27 +480,27 @@ test('the export holds paid bookings only and cannot run formulas', { skip }, as
 });
 
 test('scanner accounts are created with a one-time password and lose access at once when changed', { skip }, async () => {
-  const created = await createScanner(1, ' Gate1@Example.test ');
+  const created = await createStaff(1, ' Gate1@Example.test ', 'SCANNER');
   assert.deepEqual([created.status, created.email], [201, 'gate1@example.test']);
   assert.match(created.password!, /^([2-9A-HJKMNP-Z]{4}-){3}[2-9A-HJKMNP-Z]{4}$/);
-  assert.equal((await createScanner(1, 'gate1@example.test')).status, 409);
-  assert.equal((await createScanner(1, 'not an email')).status, 400);
+  assert.equal((await createStaff(1, 'gate1@example.test', 'SCANNER')).status, 409);
+  assert.equal((await createStaff(1, 'not an email', 'SCANNER')).status, 400);
   const { id } = (await listStaff()).find(({ email }) => email === 'gate1@example.test')!;
   const stored = async () => (await database().query<any[]>('SELECT password_hash AS hash FROM staff WHERE id = ?', [id]))[0][0].hash;
   assert.equal(await verifyPassword(created.password!, await stored()), true);
 
   const phone = await asStaff(id);
   assert.equal((await getStaff(phone))?.role, 'SCANNER');
-  const changed = await updateScanner(1, id, 'password');
+  const changed = await updateStaff(1, id, 'password');
   assert.equal(await getStaff(phone), undefined);
   assert.equal(await verifyPassword(created.password!, await stored()), false);
   assert.equal(await verifyPassword(changed.password!, await stored()), true);
   const next = await asStaff(id);
-  await updateScanner(1, id, 'off');
+  await updateStaff(1, id, 'off');
   assert.equal(await getStaff(next), undefined);
-  await updateScanner(1, id, 'on');
+  await updateStaff(1, id, 'on');
   assert.equal(await getStaff(next), undefined);
-  assert.equal((await updateScanner(1, 1, 'off')).status, 404);
+  assert.equal((await updateStaff(1, 1, 'off')).status, 404);
   const log = JSON.stringify(await history());
   assert.ok(!log.includes(created.password!) && !log.includes(changed.password!));
 });
@@ -518,4 +523,164 @@ test('scanner accounts, signed-out visitors and other sites cannot use the offic
   assert.equal((await listStaff()).length, 2);
   assert.equal((await readOfficeBooking(hold.reference))!.tickets[0].status, 'VALID');
   assert.equal((await searchRoute(await asStaff(1, { search: '' }))).status, 200);
+});
+
+const whatsappMode = () => savePaymentSettings(1, { mode: 'WHATSAPP', whatsapp: '919800000000', upiId: 'club@bank', upiName: null });
+const received = (amountPaise: number, over: Partial<ManualPayment> = {}): ManualPayment => ({ method: 'cash', reference: null, amountPaise, ...over });
+const upi = (reference: string, amountPaise = 50000) => received(amountPaise, { method: 'upi', reference });
+async function issuerAccount() {
+  await createStaff(1, 'issuer@example.test', 'ISSUER');
+  return (await listStaff()).find(({ role }) => role === 'ISSUER')!.id;
+}
+async function sell(staffId: number, request = daily(), payment = received(50000 * request.quantity), details = guest()) {
+  const result = await sellTickets(staffId, request, details, payment);
+  assert.equal(result.status, 201, result.error);
+  return result.reference!;
+}
+
+test('a WhatsApp order holds its places for hours and gets tickets only when staff confirm the money', { skip }, async () => {
+  await whatsappMode();
+  const order = await reserve(daily(2));
+  assert.equal(order.channel, 'WHATSAPP');
+  const minutes = (Date.parse(order.expiresAt) - Date.now()) / 60_000;
+  assert.ok(minutes > 359 && minutes < 361, String(minutes));
+  assert.equal(await simulatePayment(order.token), false);
+  assert.equal((await startPayment(order.token)).status, 404);
+  assert.equal(await readTickets(order.token), null);
+  assert.equal((await issueOrder(1, order.reference, received(99900))).status, 409);
+  assert.equal((await readBooking(order.token))!.status, 'PENDING_PAYMENT');
+  assert.equal((await issueOrder(1, order.reference, upi('412345678901', 100000))).status, 200);
+  assert.equal((await issueOrder(1, order.reference, received(100000))).status, 409);
+  assert.equal((await readTickets(order.token))!.tickets.length, 2);
+  const booking = (await readOfficeBooking(order.reference))!;
+  assert.deepEqual([booking.payments.length, booking.payments[0].recordedBy, booking.payments[0].bankReference, booking.payments[0].method], [1, 'a@example.test', '412345678901', 'upi']);
+  assert.equal((await scan((await readTickets(order.token))!.tickets[0].qr)).result, 'ALLOWED');
+});
+
+test('WhatsApp orders are limited to 10 tickets and one unpaid order per mobile number', { skip }, async () => {
+  await database().query('UPDATE match_day_inventory SET capacity = 50');
+  try {
+    await whatsappMode();
+    assert.equal((await createHold(daily(11), guest())).status, 409);
+    const both = await Promise.all([createHold(daily(), guest({ mobile: '+919876501234' })), createHold(daily(), guest({ mobile: '09876501234' }))]);
+    assert.deepEqual(both.map(({ status }) => status).sort(), [201, 409]);
+    await reserve(daily(), guest({ mobile: '+919876500000' }));
+    const open = (await findBookings('9876501234', 'orders')).bookings;
+    assert.equal(open.length, 1);
+    assert.equal((await releaseOrder(1, open[0].reference, 'Changed their mind')).status, 200);
+    assert.equal((await issueOrder(1, open[0].reference, received(50000))).status, 409);
+    await reserve(daily(), guest({ mobile: '9876501234' }));
+    await sell(1, daily(12));
+  } finally { await database().query('UPDATE match_day_inventory SET capacity = 15'); }
+});
+
+test('an expired order can be issued only while its places are free, and changing the mode keeps open orders', { skip }, async () => {
+  await whatsappMode();
+  const late = await reserve(daily(4));
+  const other = await reserve(daily(4), guest({ mobile: '+919876500001' }));
+  await expire(late.id);
+  await expire(other.id);
+  await savePaymentSettings(1, { mode: 'ONLINE', whatsapp: null, upiId: null, upiName: null });
+  assert.equal((await reserve(daily())).channel, 'ONLINE');
+  assert.equal((await issueOrder(1, late.reference, received(200000))).status, 200);
+  await sell(1, daily(3));
+  assert.deepEqual(await vipLeft(), [2, 10]);
+  const refused = await issueOrder(1, other.reference, received(200000));
+  assert.deepEqual([refused.status, (await readOfficeBooking(other.reference))!.payments.length], [409, 0]);
+});
+
+test('one payment reference cannot be used for two sales, and a refused sale leaves nothing behind', { skip }, async () => {
+  const first = await sell(1, daily(), upi('412345678901'));
+  const again = await sellTickets(2, daily(), guest(), upi('412345678901'));
+  assert.equal(again.status, 409);
+  assert.ok(again.error!.includes(first));
+  assert.equal((await sellTickets(1, daily(), guest(), received(40000))).status, 409);
+  assert.equal((await sellTickets(1, daily(), guest({ expectedPricePaise: 1 }), received(1))).status, 409);
+  const results = await Promise.all(Array.from({ length: 5 }, () => sellTickets(1, daily(), guest(), upi('500000000001'))));
+  assert.deepEqual(results.map(({ status }) => status).sort(), [201, 409, 409, 409, 409]);
+  const [[{ holds }]] = await database().query<any[]>('SELECT COUNT(*) AS holds FROM checkout_holds');
+  assert.equal(holds, 2);
+  assert.deepEqual(await vipLeft(), [8, 10]);
+  const upiId = { method: 'upi', amountPaise: 50000 };
+  for (const reference of ['T2612161234567890', '41234567890', '', null]) assert.ok('error' in parseManualPayment({ ...upiId, reference }), String(reference));
+  assert.deepEqual(parseManualPayment({ ...upiId, reference: ' 4123 4567 8901 ' }), { payment: upi('412345678901') });
+});
+
+test('a repeated sale request returns the same booking and simultaneous sales stay within capacity', { skip }, async () => {
+  const request = daily(2);
+  const reference = await sell(1, request);
+  assert.deepEqual(await sellTickets(1, request, guest(), received(100000)), { status: 200, reference });
+  assert.equal((await sellTickets(2, request, guest(), received(100000))).status, 409);
+  const results = await Promise.all(Array.from({ length: 12 }, () => sellTickets(1, daily(), guest(), received(50000))));
+  assert.equal(results.filter(({ status }) => status === 201).length, 8);
+  assert.deepEqual(await vipLeft(), [0, 10]);
+});
+
+test('cancelling a manual sale stops its tickets, frees the places and the payment reference', { skip }, async () => {
+  const reference = await sell(1, daily(2), upi('412345678901', 100000));
+  const token = (await ticketLink(1, reference)).link!.split('/').pop()!;
+  const [ticket] = (await readTickets(token))!.tickets;
+  assert.equal((await cancelSale(1, reference, 'Wrong day')).status, 200);
+  assert.equal((await cancelSale(1, reference, 'Again')).status, 409);
+  assert.equal((await scan(ticket.qr)).result, 'BLOCKED');
+  assert.equal((await setTicketBlocked(1, reference, 1, false, 'Trying to reopen')).status, 409);
+  assert.equal(await readTickets(token), null);
+  assert.deepEqual([(await readBooking(token))!.status, await vipLeft()], ['CANCELLED', [10, 10]]);
+  const corrected = await sell(1, daily(2), upi('412345678901', 100000));
+  assert.deepEqual(await salesByStaff(), [{ staff: 'a@example.test', bookings: 1, tickets: 2, cashPaise: 0, upiPaise: 100000, bankPaise: 0, cancelled: 1, cancelledPaise: 100000 }]);
+  const csv = await exportBookings(1);
+  assert.ok(csv.includes(reference) && csv.includes('"CANCELLED"') && csv.includes('"a@example.test"') && csv.includes('"412345678901"'));
+
+  const used = (await ticketLink(1, corrected)).link!.split('/').pop()!;
+  assert.equal((await scan((await readTickets(used))!.tickets[0].qr)).result, 'ALLOWED');
+  assert.equal((await cancelSale(1, corrected, 'Too late')).status, 409);
+  assert.equal((await readTickets(used))!.tickets.length, 2);
+  const online = await reserve(daily(), guest({ mobile: '+919876500009' }));
+  await simulatePayment(online.token);
+  assert.equal((await cancelSale(1, online.reference, 'Not manual')).status, 409);
+});
+
+test('ticket issuers handle manual orders only', { skip }, async () => {
+  const issuer = await issuerAccount();
+  const online = await reserve(daily());
+  await simulatePayment(online.token);
+  await whatsappMode();
+  const order = await reserve(daily());
+  const act = async (staffId: number, reference: string, body: object) =>
+    (await bookingAction(await asStaff(staffId, body), { params: Promise.resolve({ reference }) })).status;
+
+  const listed = await (await searchRoute(await asStaff(issuer, { search: '' }))).json();
+  assert.deepEqual(listed.bookings.map(({ reference }: { reference: string }) => reference), [order.reference]);
+  assert.equal((await bookingRoute(await asStaff(issuer), { params: Promise.resolve({ reference: online.reference }) })).status, 404);
+  assert.equal(await act(issuer, online.reference, { action: 'link' }), 404);
+  assert.equal(await act(2, order.reference, { action: 'issue', method: 'cash', amountPaise: 50000 }), 403);
+  assert.equal(await act(issuer, order.reference, { action: 'issue', method: 'cash', amountPaise: 50000 }), 200);
+  assert.equal(await act(issuer, order.reference, { action: 'link' }), 200);
+  for (const action of ['cancel', 'block', 'unblock', 'settle', 'check']) assert.equal(await act(issuer, order.reference, { action, ticket: 1, reason: 'Not allowed' }), 403, action);
+
+  const id = randomUUID();
+  const body = { id, type: 'daily', category: 'VIP', quantity: 1, date: dates[0], payment: { method: 'cash', amountPaise: 50000 },
+    guest: { name: 'Walk In', mobile: '9876501234', expectedPricePaise: 50000, expectedDates: [dates[0]] } };
+  const sold = await sellRoute(await asStaff(issuer, body));
+  assert.equal(sold.status, 201);
+  const { reference } = await sold.json();
+  assert.equal((await readOfficeBooking(reference))!.payments[0].recordedBy, 'issuer@example.test');
+  assert.equal((await sellRoute(await asStaff(2, body))).status, 403);
+  assert.equal((await sellRoute(await asStaff(issuer, body, 'https://evil.example'))).status, 403);
+
+  const settings = { mode: 'ONLINE' };
+  for (const call of [salesRoute, settingsRoute, staffRoute, exportRoute]) assert.equal((await call(await asStaff(issuer))).status, 403);
+  assert.equal((await settingsChange(await asStaff(issuer, settings))).status, 403);
+  assert.equal((await staffCreate(await asStaff(issuer, { email: 'x@example.test', role: 'ISSUER' }))).status, 403);
+  assert.equal((await gateRoute(await asStaff(issuer, { method: 'QR', value: 'x', requestId: randomUUID() }))).status, 403);
+  assert.equal((await settingsChange(await asStaff(1, settings))).status, 200);
+  assert.equal((await readPaymentSettings())!.mode, 'ONLINE');
+  assert.equal((await createStaff(1, 'boss@example.test', 'ADMIN')).status, 400);
+});
+
+test('payment settings need a usable WhatsApp number and UPI ID', () => {
+  const parse = (body: object) => parsePaymentSettings({ mode: 'WHATSAPP', whatsapp: '98000 00000', ...body });
+  assert.deepEqual(parse({ upiId: 'my.club-1@okbank' }), { settings: { mode: 'WHATSAPP', whatsapp: '919800000000', upiId: 'my.club-1@okbank', upiName: null } });
+  for (const bad of [{ whatsapp: '' }, { whatsapp: '12345' }, { whatsapp: 'call me 9800000000' }, { upiId: 'person@example.com&am=1' }, { upiId: 'nobank' }, { mode: 'BOTH' }]) assert.ok('error' in parse(bad), JSON.stringify(bad));
+  assert.ok('settings' in parsePaymentSettings({ mode: 'ONLINE' }));
 });

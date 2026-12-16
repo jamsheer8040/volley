@@ -3,7 +3,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { allowAttempt } from './attempt-limit.ts';
 import { database } from './db.ts';
 
-type StaffRole = 'ADMIN' | 'SCANNER';
+export type StaffRole = 'ADMIN' | 'SCANNER' | 'ISSUER';
 export interface StaffAccount extends RowDataPacket {
   id: number;
   role: StaffRole;
@@ -59,14 +59,19 @@ export async function requireAdmin(request: Request) {
   if (staff.role !== 'ADMIN') return Response.json({ error: 'Admin access required.' }, { status: 403 });
 }
 
-// Checks the origin for changes and the admin role for everything, then runs the action.
-export async function asAdmin(request: Request, run: (staffId: number) => Promise<Response>) {
+type Run = (staffId: number, role: StaffRole) => Promise<Response>;
+export const asAdmin = (request: Request, run: Run) => asRole(request, ['ADMIN'], run);
+// Ticket issuers handle orders and manual sales. Everything else in the office needs an admin.
+export const asIssuer = (request: Request, run: Run) => asRole(request, ['ADMIN', 'ISSUER'], run);
+
+// Checks the origin for changes and the role for everything, then runs the action.
+async function asRole(request: Request, roles: StaffRole[], run: Run) {
   const refuse = (error: string, status: number) => Response.json({ error }, { status });
   if (request.method !== 'GET' && !sameOrigin(request)) return refuse('Invalid origin.', 403);
   const staff = await getStaff(request);
   if (!staff) return refuse('Sign in required.', 401);
-  if (staff.role !== 'ADMIN') return refuse('Admin access required.', 403);
-  const response = await run(staff.id);
+  if (!roles.includes(staff.role)) return refuse(roles.length > 1 ? 'This account cannot issue tickets.' : 'Admin access required.', 403);
+  const response = await run(staff.id, staff.role);
   response.headers.set('Cache-Control', 'private, no-store');
   return response;
 }

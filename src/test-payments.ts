@@ -14,7 +14,7 @@ export function testPaymentsEnabled() {
 export async function simulatePayment(token: string) {
   if (!testPaymentsEnabled()) throw new Error('Simulated payments are disabled.');
   const [[booking]] = await database().execute<(RowDataPacket & { holdId: string; amount: number; currency: string })[]>(
-    'SELECT hold_id AS holdId, amount_paise AS amount, currency FROM bookings WHERE access_hash = ?', [tokenHash(token)],
+    "SELECT hold_id AS holdId, amount_paise AS amount, currency FROM bookings WHERE access_hash = ? AND channel = 'ONLINE'", [tokenHash(token)],
   );
   if (!booking) return false;
   await applyPayments(booking.holdId, [{

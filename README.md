@@ -8,7 +8,7 @@ Requires Node.js 24 and MySQL 8. Use an existing development database or start t
 
 1. Copy `.env.example` to `.env.local`. Set the database connection and application origin for your local environment. Set `APP_SECRET` to at least 32 random characters. It creates the private booking links, so changing it later breaks links and tickets already sent.
 2. Run `npm ci` and `npm run db:migrate`.
-3. Use `npm run staff:create -- email@example.com ADMIN` to create the first administrator. Pass a 12–128 character password on stdin from a secure prompt or password manager. Use `SCANNER` for gate staff.
+3. Use `npm run staff:create -- email@example.com ADMIN` to create the first administrator. Pass a 12–128 character password on stdin from a secure prompt or password manager. Use `SCANNER` for gate staff and `ISSUER` for people who issue tickets.
 4. Run `npm run dev` and check `http://localhost:3000/api/health`.
 
 ## Foundation API
@@ -81,6 +81,30 @@ Run `npm run payments:reconcile` every few minutes in production. It finds
 payments whose webhook never arrived. `APP_SECRET` also creates ticket QR and
 manual codes, so changing it invalidates every issued ticket.
 
+## WhatsApp orders and manual tickets
+
+**Payment settings** in `/admin` chooses how new bookings are paid:
+
+- **Online payment** uses Razorpay as described above.
+- **WhatsApp orders** saves the order and gives the customer a button that opens WhatsApp with the order
+  details. The customer must press send. The order is in `/admin` either way. The page also shows the UPI ID
+  and a UPI payment QR code when an ID is set.
+
+A WhatsApp order holds its places for 6 hours, is limited to 10 tickets, and each mobile number can have one
+unpaid order. Changing the setting does not change bookings already made. An expired order can still be issued
+while enough places are left.
+
+Staff confirm the money and issue tickets from the order, or use **Issue tickets** for someone who paid the
+organizer directly. The amount must match the price exactly. UPI needs the 12-digit reference (UTR) and a bank
+transfer needs its UTR. The database refuses a reference that another live sale already uses, so one payment
+covers one booking. Manual sales follow the same prices, capacity and open or closed sales as the website.
+
+An `ISSUER` account sees WhatsApp orders and tickets issued by staff only. It can issue tickets, get their link and
+release unpaid orders. Only an admin can cancel issued tickets. Cancelling stops every ticket in the booking, puts
+the places back on sale, and is refused once a ticket was used. Money is returned outside the app.
+
+Each payment stores who confirmed it. **Staff accounts** shows totals per person, and the CSV lists who issued each booking.
+
 ## Testing without Razorpay
 
 Set `TEST_PAYMENTS_ENABLED=true` while `APP_ORIGIN` is on `localhost` to show a
@@ -125,19 +149,19 @@ pretend that today is a match day.
 
 ## Office tools
 
-`/admin` has three tabs. **Bookings** searches by reference, ticket number, name,
-email or mobile, and can list only the payment problems still to settle.
+**Bookings** in `/admin` searches by reference, ticket number, name,
+email or mobile, and can list only the WhatsApp orders to check or the payment problems still to settle.
 
 | Action | What it does |
 |---|---|
-| Get the ticket link | Shows the customer's existing private link to copy, or to send from the staff member's own WhatsApp or email app. The app itself sends nothing. |
+| Get the ticket link | Shows the customer's existing private link to copy, or to send from the staff member's own WhatsApp or email app. Phones can also share the PDF. The app itself sends nothing. |
 | Block / unblock a ticket | Needs a reason. Blocking stops entry and removes the ticket from the PDF. Payments and past entries stay, and the place does not go back on sale. |
 | Mark as settled | Closes a payment problem with a note. Make any refund in the Razorpay dashboard first. |
 | Check with Razorpay | Reads the latest payment status for the booking. |
 | Download bookings (CSV) | Exports paid bookings and payment problems. It contains customer contact details, so store it safely. |
 
-**Scanner accounts** creates gate accounts with a generated password that is shown
-once. A new password or turning an account off signs out its phones at once. Admin
+**Staff accounts** creates gate scanner and ticket issuer accounts with a generated password that is shown
+once. A new password or turning an account off signs it out everywhere at once. Admin
 accounts are still created with `npm run staff:create`.
 
 Link, block, settle, export and account actions are recorded in `audit_log`, without

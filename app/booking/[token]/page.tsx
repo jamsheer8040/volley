@@ -4,6 +4,8 @@ import { notFound } from 'next/navigation';
 import { razorpayReady } from '../../../src/razorpay.ts';
 import { testPaymentsEnabled } from '../../../src/test-payments.ts';
 import { readTickets } from '../../../src/tickets.ts';
+import { readPaymentSettings } from '../../../src/payment-settings.ts';
+import OrderPanel from './order-panel';
 import PaymentPanel from './payment-panel';
 import { readBooking, type BookingStatus } from '../../../src/bookings.ts';
 
@@ -18,6 +20,7 @@ const statuses: Record<BookingStatus, { title: string; text: string }> = {
   PAID: { title: 'Booking confirmed', text: 'Your payment was received and your tickets are issued.' },
   PAYMENT_EXCEPTION: { title: 'Payment needs attention', text: 'Your ticket could not be issued. Please contact the organizer with your booking reference.' },
   EXPIRED: { title: 'Reservation expired', text: 'These tickets were released. Please make a new booking.' },
+  CANCELLED: { title: 'Booking cancelled', text: 'These tickets cannot be used. Please contact the organizer with your booking reference if you have a question.' },
 };
 
 export default async function BookingPage({ params }: { params: Promise<{ token: string }> }) {
@@ -31,20 +34,25 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
       ? 'Payment received. Your ticket could not be issued because a match day on this booking is no longer available. Please contact the organizer with your booking reference.'
       : statuses[booking.status].text;
   const pending = booking.status === 'PENDING_PAYMENT';
-  const canSimulate = pending && testPaymentsEnabled();
+  const order = booking.channel === 'WHATSAPP' && (pending || booking.status === 'EXPIRED');
+  const online = booking.channel === 'ONLINE';
+  const canSimulate = pending && online && testPaymentsEnabled();
   const set = booking.status === 'PAID' ? await readTickets(token) : null;
   const tickets = await Promise.all((set?.tickets ?? []).map(async (ticket) => ({
     ...ticket, image: await QRCode.toDataURL(ticket.qr, { errorCorrectionLevel: 'M', margin: 4, width: 480 }),
   })));
-  const until = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: booking.timeZone, timeZoneName: 'short' });
+  const until = new Intl.DateTimeFormat('en-IN', {
+    ...(order ? { day: 'numeric', month: 'short' } as const : {}), hour: 'numeric', minute: '2-digit', timeZone: booking.timeZone, timeZoneName: 'short',
+  });
   return (
     <main className="page booking-page">
       <a className="wordmark" href="/" aria-label="Volley home">VOLLEY<span>.</span></a>
       <h1>{title}</h1>
       <p>{text}</p>
       {booking.status === 'PENDING_PAYMENT' && <p>Held until <strong>{until.format(new Date(booking.expiresAt))}</strong>.</p>}
-      {pending && !razorpayReady() && !canSimulate && <p>Online payment is not open yet.</p>}
-      {(canSimulate || (razorpayReady() && (pending || (booking.status === 'EXPIRED' && booking.orderId)))) && (
+      {order && <OrderPanel booking={booking} settings={await readPaymentSettings()} />}
+      {pending && online && !razorpayReady() && !canSimulate && <p>Online payment is not open yet.</p>}
+      {(canSimulate || (online && razorpayReady() && (pending || (booking.status === 'EXPIRED' && booking.orderId)))) && (
         <PaymentPanel token={token} canPay={pending && razorpayReady()} canSimulate={canSimulate}
           started={razorpayReady() && Boolean(booking.orderId)} event={booking.tournament} />
       )}
@@ -73,7 +81,7 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
         <div><dt>Tickets</dt><dd>{booking.quantity} × {booking.category} {booking.type === 'daily' ? 'daily ticket' : 'season pass'}</dd></div>
         <div><dt>{booking.dates.length > 1 ? 'Match days' : 'Match day'}</dt><dd>{booking.dates.map((date) => <span key={date}>{day.format(new Date(date))}<br /></span>)}</dd></div>
         <div><dt>Name</dt><dd>{booking.name}</dd></div>
-        <div><dt>Email</dt><dd>{booking.email}</dd></div>
+        {booking.email && <div><dt>Email</dt><dd>{booking.email}</dd></div>}
         <div><dt>Total</dt><dd><strong>{money.format(booking.amountPaise / 100)}</strong></dd></div>
       </dl>
       <a className="nav-book" href="/#tickets">{booking.status === 'EXPIRED' ? 'Book again' : 'Back to tickets'}</a>
