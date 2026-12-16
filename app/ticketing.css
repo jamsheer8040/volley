@@ -24,8 +24,8 @@ p, h1, h2, h3 { margin: 0; }
 fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
 .page { max-width: 1120px; margin: 20px auto; border: 1px solid var(--line); border-radius: 26px; overflow: hidden; background: white; }
 .site-header, .site-footer { padding: 24px 32px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
-.wordmark { color: var(--grape-dark); font-size: 34px; font-style: italic; font-weight: 1000; letter-spacing: -.06em; line-height: 1; }
-.wordmark span, .section-heading h2 span { color: var(--grape); }
+.wordmark { color: var(--grape-dark); font-size: 34px; font-style: italic; font-weight: 1000; letter-spacing: -.06em; line-height: 1; white-space: nowrap; word-spacing: .12em; }
+.section-heading h2 span { color: var(--grape); }
 nav { display: flex; align-items: center; gap: 24px; color: var(--text-muted); font-size: 12px; font-weight: 800; letter-spacing: .055em; text-transform: uppercase; }
 .edition { color: var(--text-muted); }
 .nav-book { display: inline-block; background: var(--grape-soft); color: var(--grape-text); border: 0; border-radius: 12px; padding: 13px 17px; font-weight: 800; }

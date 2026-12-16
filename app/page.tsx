@@ -21,7 +21,7 @@ export default async function Home() {
     <div className="page" id="top">
       {tournament?.test && <p className="test-banner" role="note"><strong>TEST EVENT</strong> For testing only. Tickets from this page cannot be used at the real matches.</p>}
       <header className="site-header">
-        <a className="wordmark" href="#top" aria-label="Volley home">VOLLEY<span>.</span></a>
+        <a className="wordmark" href="#top" aria-label="SASC VOLLEY home">SASC VOLLEY</a>
         <nav aria-label="Main">
           <span className="edition">{tournament?.name ?? 'Championship 2027'}</span>
           <a href="#schedule">Schedule</a>
@@ -47,7 +47,7 @@ export default async function Home() {
           checkoutEnabled={Boolean(catalog && process.env.CHECKOUT_HOLDS_ENABLED === 'true' && process.env.APP_ORIGIN && hasAppSecret())} />
       </main>
       <footer className="site-footer">
-        <div><a href="#top" className="wordmark">VOLLEY<span>.</span></a><p>For the love of the game.</p></div>
+        <div><a href="#top" className="wordmark">SASC VOLLEY</a><p>For the love of the game.</p></div>
         <p className="eyebrow">2027 © Event concept</p>
       </footer>
     </div>

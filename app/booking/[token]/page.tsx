@@ -47,7 +47,7 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
   });
   return (
     <main className="page booking-page">
-      <a className="wordmark" href="/" aria-label="Volley home">VOLLEY<span>.</span></a>
+      <a className="wordmark" href="/" aria-label="SASC VOLLEY home">SASC VOLLEY</a>
       <h1>{title}</h1>
       <p>{text}</p>
       {!booking.closed && ['PAID', 'PENDING_PAYMENT'].includes(booking.status) && booking.notes.map(({ date, note }) => (
