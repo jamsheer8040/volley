@@ -158,3 +158,38 @@
 .admin-events small { font-size: 12px; font-weight: 600; }
 .event-effects { display: grid; gap: 6px; padding-left: 20px; }
 .event-effects + p { margin-bottom: 12px; }
+
+/* Drop-down lists. The open list is themed in browsers that support base-select; others open their own list. */
+.admin-shell select {
+  appearance: none;
+  min-height: 46px;
+  padding-right: 40px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%236f2da8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 5 5 5-5'/%3E%3C/svg%3E") no-repeat right 14px center;
+  color: var(--text);
+  cursor: pointer;
+}
+.admin-shell input:not([type="checkbox"], [type="radio"]) { min-height: 46px; }
+.admin-shell select:hover:not(:disabled) { border-color: var(--grape); }
+.admin-shell select:disabled { cursor: default; opacity: .55; }
+@supports (appearance: base-select) {
+  .admin-shell select, .admin-shell select::picker(select) { appearance: base-select; }
+  .admin-shell select { align-items: center; }
+  .admin-shell select::picker-icon { display: none; }
+  .admin-shell select:open { border-color: var(--grape); background-color: var(--grape-soft); }
+  .admin-shell select::picker(select) {
+    margin-block: 6px;
+    min-width: anchor-size(width);
+    max-height: 320px;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 12px 32px #3d126329;
+  }
+  .admin-shell option { min-height: 42px; padding: 9px 12px; border-radius: 8px; color: var(--text); font-weight: 600; cursor: pointer; }
+  .admin-shell option:is(:hover, :focus-visible) { background: var(--grape-soft); color: var(--grape-text); outline: none; }
+  .admin-shell option:checked { background: var(--grape); color: #fff; }
+  .admin-shell option:checked:focus-visible { outline: 2px solid var(--grape-dark); outline-offset: 1px; }
+  .admin-shell option:disabled { opacity: .5; cursor: default; }
+  .admin-shell option::checkmark { order: 1; margin-left: auto; }
+}
