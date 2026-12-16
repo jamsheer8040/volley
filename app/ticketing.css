@@ -347,6 +347,7 @@ html[data-theme="warm"] dialog::backdrop { background: #21140280; }
 .ticket-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px,1fr)); gap: 14px; margin: 18px 0; padding: 0; list-style: none; }
 .ticket-list li { display: grid; justify-items: center; gap: 6px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: white; }
 .ticket-list b { letter-spacing: 2px; }
+.test-banner { margin: 0; background: #f9703e; color: #2a0a49; padding: 10px 16px; text-align: center; font-size: 14px; font-weight: 700; }
 .test-ticket { padding: 10px 14px; border-radius: 10px; background: #ffe3d8; color: #7a2410; font-weight: 700; }
 .booking-page section > p { margin: 14px 0; }
 .order-steps ol { display: grid; gap: 14px; margin: 20px 0; padding: 0; list-style: none; counter-reset: step; }

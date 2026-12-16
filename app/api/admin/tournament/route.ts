@@ -1,5 +1,6 @@
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import { database } from '../../../../src/db.ts';
+import { database, eventFrom, eventId } from '../../../../src/db.ts';
+import { readEvent } from '../../../../src/events.ts';
 import { isCalendarDate, isTimeZone } from '../../../../src/schedule.ts';
 import { requireAdmin, sameOrigin } from '../../../../src/staff.ts';
 
@@ -7,9 +8,9 @@ export async function GET(request: Request) {
   const denied = await requireAdmin(request);
   if (denied) return denied;
   const [[tournament]] = await database().query<RowDataPacket[]>(
-    'SELECT id, name, venue, time_zone, start_date, end_date FROM tournaments WHERE active_slot = 1',
+    `SELECT id, name, venue, time_zone, start_date, end_date, kind FROM tournaments WHERE id = ${eventId(eventFrom(request))}`,
   );
-  return Response.json({ tournament: tournament ?? null }, { headers: { 'Cache-Control': 'no-store' } });
+  return Response.json({ tournament: tournament ?? null, live: await readEvent('live'), real: await readEvent('real') }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(request: Request) {

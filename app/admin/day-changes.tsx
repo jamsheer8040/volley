@@ -9,8 +9,7 @@ export type MatchDay = {
   date: string; gateOpen: string | null; gateClose: string | null; status: 'DRAFT' | 'PUBLISHED' | 'CANCELLED';
   note: string | null; previousDate: string | null;
 };
-type Props = PanelProps & { day: MatchDay; days: MatchDay[]; reload: () => Promise<void> };
-const api = '/api/admin/match-days/change';
+type Props = PanelProps & { event: number; day: MatchDay; days: MatchDay[]; reload: () => Promise<void> };
 const count = (number: number, name: string) => `${number} ${name}${number === 1 ? '' : 's'}`;
 const total = (customers: DayCustomer[], type: DayCustomer['type']) =>
   customers.filter((row) => row.paid && row.type === type).reduce((sum, { quantity }) => sum + quantity, 0);
@@ -25,11 +24,12 @@ function message(day: MatchDay, { name, reference, type, date, paid }: DayCustom
       : day.status === 'CANCELLED' ? 'Your pass still works on all its other match days.' : 'Your same QR code still works.');
 }
 
-export default function DayChanges({ day, days, busy, run, setNotice, reload }: Props) {
+export default function DayChanges({ event: eventId, day, days, busy, run, setNotice, reload }: Props) {
+  const api = '/api/admin/match-days/change?event=' + eventId;
   const [customers, setCustomers] = useState<DayCustomer[]>();
   const [telling, setTelling] = useState(false);
   const [action, setAction] = useState<'move' | 'cancel'>('move');
-  const load = async () => setCustomers((await request<{ customers: DayCustomer[] }>(`${api}?date=${day.date}`)).customers);
+  const load = async () => setCustomers((await request<{ customers: DayCustomer[] }>(`${api}&date=${day.date}`)).customers);
   const show = (messages: boolean) => void run(async () => { await load(); setTelling(messages); });
   const cancelled = day.status === 'CANCELLED';
   const name = formatDate(day.date);
@@ -50,7 +50,8 @@ export default function DayChanges({ day, days, busy, run, setNotice, reload }: 
     const form = new FormData(event.currentTarget);
     if (action === 'cancel' && !window.confirm(`Cancel ${name}? This cannot be undone.`)) return;
     void run(async () => {
-      const result = await request<{ date?: string; moved?: number }>(api, 'POST', { action, date: day.date,         newDate: form.get('newDate'), gateOpen: form.get('gateOpen'), gateClose: form.get('gateClose'), replacement: form.get('replacement'), note: form.get('note'), reentry: form.has('reentry'),
+      const result = await request<{ date?: string; moved?: number }>(api, 'POST', { action, date: day.date,
+        newDate: form.get('newDate'), gateOpen: form.get('gateOpen'), gateClose: form.get('gateClose'), replacement: form.get('replacement'), note: form.get('note'), reentry: form.has('reentry'),
       });
       await reload();
       setCustomers(undefined);

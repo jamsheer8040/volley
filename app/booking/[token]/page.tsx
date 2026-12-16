@@ -27,15 +27,16 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
   const { token } = await params;
   const booking = process.env.DATABASE_URL ? await readBooking(token) : null;
   if (!booking) notFound();
-  const { title } = statuses[booking.status];
-  const text = booking.status === 'PAYMENT_EXCEPTION' && booking.issue === 'SOLD_OUT'
+  const title = booking.closed ? 'This event is closed' : statuses[booking.status].title;
+  const text = booking.closed ? 'This booking was made for a test event that is now disabled. Its tickets cannot be used.'
+    : booking.status === 'PAYMENT_EXCEPTION' && booking.issue === 'SOLD_OUT'
     ? 'Payment received. Your ticket could not be issued because this category sold out. Please contact the organizer with your booking reference.'
     : booking.status === 'PAYMENT_EXCEPTION' && booking.issue === 'DATE_PASSED'
       ? 'Payment received. Your ticket could not be issued because a match day on this booking is no longer available. Please contact the organizer with your booking reference.'
       : statuses[booking.status].text;
-  const pending = booking.status === 'PENDING_PAYMENT';
-  const order = booking.channel === 'WHATSAPP' && (pending || booking.status === 'EXPIRED');
-  const online = booking.channel === 'ONLINE';
+  const pending = booking.status === 'PENDING_PAYMENT' && !booking.closed;
+  const order = booking.channel === 'WHATSAPP' && (pending || booking.status === 'EXPIRED') && !booking.closed;
+  const online = booking.channel === 'ONLINE' && !booking.closed;
   const canSimulate = pending && online && testPaymentsEnabled();
   const set = booking.status === 'PAID' ? await readTickets(token) : null;
   const tickets = await Promise.all((set?.tickets ?? []).map(async (ticket) => ({
@@ -49,17 +50,17 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
       <a className="wordmark" href="/" aria-label="Volley home">VOLLEY<span>.</span></a>
       <h1>{title}</h1>
       <p>{text}</p>
-      {['PAID', 'PENDING_PAYMENT'].includes(booking.status) && booking.notes.map(({ date, note }) => (
+      {!booking.closed && ['PAID', 'PENDING_PAYMENT'].includes(booking.status) && booking.notes.map(({ date, note }) => (
         <p className="day-change" key={date}><strong>{day.format(new Date(date))}:</strong> {note}</p>
       ))}
-      {booking.status === 'PENDING_PAYMENT' && <p>Held until <strong>{until.format(new Date(booking.expiresAt))}</strong>.</p>}
+      {pending && <p>Held until <strong>{until.format(new Date(booking.expiresAt))}</strong>.</p>}
       {order && <OrderPanel booking={booking} settings={await readPaymentSettings()} />}
       {pending && online && !razorpayReady() && !canSimulate && <p>Online payment is not open yet.</p>}
       {(canSimulate || (online && razorpayReady() && (pending || (booking.status === 'EXPIRED' && booking.orderId)))) && (
         <PaymentPanel token={token} canPay={pending && razorpayReady()} canSimulate={canSimulate}
           started={razorpayReady() && Boolean(booking.orderId)} event={booking.tournament} />
       )}
-      {booking.status === 'PAID' && booking.ticketCount > tickets.length && (
+      {booking.status === 'PAID' && !booking.closed && booking.ticketCount > tickets.length && (
         <p>{tickets.length ? 'Some tickets in this booking are' : 'The tickets in this booking are'} blocked and cannot be used. Please contact the organizer with your booking reference.</p>
       )}
       {tickets.length > 0 && (

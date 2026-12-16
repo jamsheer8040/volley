@@ -1,6 +1,6 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { recordAudit } from './audit.ts';
-import { database, inTransaction } from './db.ts';
+import { database, eventId, inTransaction, type EventChoice } from './db.ts';
 import { whatsappNumber } from './whatsapp.ts';
 
 export type OrderMode = 'ONLINE' | 'WHATSAPP';
@@ -8,8 +8,8 @@ export type PaymentSettings = { mode: OrderMode; whatsapp: string | null; upiId:
 
 const columns = 'order_mode AS mode, whatsapp_number AS whatsapp, upi_id AS upiId, upi_name AS upiName';
 
-export async function readPaymentSettings(): Promise<PaymentSettings | null> {
-  const [[row]] = await database().query<(RowDataPacket & PaymentSettings)[]>(`SELECT ${columns} FROM tournaments WHERE active_slot = 1`);
+export async function readPaymentSettings(event: EventChoice = 'live'): Promise<PaymentSettings | null> {
+  const [[row]] = await database().query<(RowDataPacket & PaymentSettings)[]>(`SELECT ${columns} FROM tournaments WHERE id = ${eventId(event)}`);
   return row ? { ...row } : null;
 }
 
@@ -26,14 +26,14 @@ export function parsePaymentSettings(body: Record<string, unknown>): { settings:
 }
 
 // New bookings follow the new setting at once. Bookings already made keep the way they started.
-export async function savePaymentSettings(staffId: number, settings: PaymentSettings) {
+export async function savePaymentSettings(staffId: number, settings: PaymentSettings, event: EventChoice = 'live') {
   return await inTransaction(async (connection) => {
-    const [[row]] = await connection.query<RowDataPacket[]>(`SELECT id, ${columns} FROM tournaments WHERE active_slot = 1 FOR UPDATE`);
+    const [[row]] = await connection.query<RowDataPacket[]>(`SELECT id, ${columns} FROM tournaments WHERE id = ${eventId(event)} FOR UPDATE`);
     if (!row) return false;
     const { id, ...before } = row;
     await connection.execute('UPDATE tournaments SET order_mode = ?, whatsapp_number = ?, upi_id = ?, upi_name = ? WHERE id = ?',
       [settings.mode, settings.whatsapp, settings.upiId, settings.upiName, id]);
-    await recordAudit(connection, staffId, 'payment_settings_changed', { before, after: settings });
+    await recordAudit(connection, staffId, 'payment_settings_changed', { event: id, before, after: settings });
     return true;
   });
 }

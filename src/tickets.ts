@@ -15,7 +15,7 @@ type TicketRow = RowDataPacket & { id: string; holdId: string; sequence: number;
 // Blocked tickets are left out, so they cannot be downloaded again.
 export async function readTickets(token: string): Promise<TicketSet | null> {
   const booking = await readBooking(token);
-  if (booking?.status !== 'PAID') return null;
+  if (booking?.status !== 'PAID' || booking.closed) return null;
   const [rows] = await database().execute<TicketRow[]>(`
     SELECT tickets.id, tickets.hold_id AS holdId, tickets.sequence, tickets.code_attempt AS attempt, ch.unit_price_paise AS unitPricePaise, payments.method
     FROM bookings AS b JOIN checkout_holds AS ch ON ch.id = b.hold_id JOIN tickets ON tickets.hold_id = b.hold_id
@@ -25,7 +25,7 @@ export async function readTickets(token: string): Promise<TicketSet | null> {
   if (!rows.length) return null;
   const days = await bookedDays(rows[0].holdId);
   return {
-    booking, days, unitPricePaise: rows[0].unitPricePaise, test: rows[0].method === 'test',
+    booking, days, unitPricePaise: rows[0].unitPricePaise, test: booking.testEvent || rows[0].method === 'test',
     tickets: rows.map(({ id, sequence, attempt }) => ({
       number: `${booking.reference}-${String(sequence).padStart(2, '0')}`, qr: ticketQrToken(id), code: ticketCode(id, attempt),
     })),

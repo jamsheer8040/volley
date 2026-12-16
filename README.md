@@ -113,9 +113,16 @@ Set `TEST_PAYMENTS_ENABLED=true` while `APP_ORIGIN` is on `localhost` to show a
 steps as a real payment, and marks them as test tickets. It stays off on any
 other address and with live Razorpay keys.
 
-To test with today's date, run `npm run test:event on`. It switches the local site to a separate event for today
-and tomorrow, copying prices and payment settings from the real one. Run it again on another day for a new test
-event. `npm run test:event off` switches back. The real event and its bookings are not changed.
+## Test event and real event
+
+One event is on the website at a time. `tournaments.kind` is `REAL`, `TEST` or `ARCHIVED` (kept for reference only).
+A super admin starts or disables a test event under **Tournament setup** (`POST /api/admin/events` with `action`
+`start_test` or `disable_test`). On a local setup, `npm run test:event on` and `off` do the same.
+
+A test event covers today and tomorrow and copies the real event's prices and payment settings. While it is live,
+admins can still prepare the hidden real event. After it is disabled, its bookings stay in the database, its tickets
+can no longer be opened, and scanning one shows "Test event disabled". A test event cannot start once the real event
+has bookings.
 
 Customers download their PDF from `GET /api/bookings/<token>/tickets`. PDF text
 supports Latin letters only. A name in another script is left off the ticket.

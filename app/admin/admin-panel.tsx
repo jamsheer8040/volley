@@ -1,19 +1,21 @@
 'use client';
 
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import type { EventInfo } from '../../src/events.ts';
 import { ticketCategories, type Category } from '../../src/inventory.ts';
 import BookingsPanel from './bookings-panel';
 import DayChanges, { type MatchDay } from './day-changes';
+import EventPanel from './event-panel';
 import IssuePanel from './issue-panel';
 import PaymentSettingsPanel from './payment-settings-panel';
 import { formatDate, request, RequestError } from './request.ts';
 import StaffPanel from './staff-panel';
 
-type Tournament = { name: string; venue: string; time_zone: string; start_date: string; end_date: string };
+type Tournament = { id: number; name: string; venue: string; time_zone: string; start_date: string; end_date: string };
 
 type SeasonRow = { category: Category; pricePaise: number; salesOpen: number | boolean };
 type DailyRow = SeasonRow & { date: string; capacity: number; printedReserved: number };
-type AdminData = { tournament: Tournament | null; days: MatchDay[]; daily: DailyRow[]; season: SeasonRow[]; manualCode: boolean };
+type AdminData = { tournament: Tournament | null; days: MatchDay[]; daily: DailyRow[]; season: SeasonRow[]; manualCode: boolean; live: EventInfo | null; real: EventInfo | null };
 type Role = 'SUPER_ADMIN' | 'ADMIN' | 'SCANNER' | 'ISSUER';
 const isAdmin = (role?: Role) => role === 'ADMIN' || role === 'SUPER_ADMIN';
 const staffApi = '/api/staff/session';
@@ -21,14 +23,15 @@ const adminApi = '/api/admin';
 const tabs = { bookings: 'Bookings', issue: 'Issue tickets', staff: 'Staff accounts', payments: 'Payment settings', setup: 'Tournament setup' };
 type Tab = keyof typeof tabs;
 
-async function loadAdmin(): Promise<AdminData> {
-  const [{ tournament }, { days }, { daily, season }, { manualCode }] = await Promise.all([
-    request<{ tournament: Tournament | null }>(adminApi + '/tournament'),
-    request<{ days: MatchDay[] }>(adminApi + '/match-days'),
-    request<{ daily: DailyRow[]; season: SeasonRow[] }>(adminApi + '/inventory'),
+async function loadAdmin(event: 'live' | 'real' = 'live'): Promise<AdminData> {
+  const of = '?event=' + event;
+  const [{ tournament, live, real }, { days }, { daily, season }, { manualCode }] = await Promise.all([
+    request<{ tournament: Tournament | null; live: EventInfo | null; real: EventInfo | null }>(adminApi + '/tournament' + of),
+    request<{ days: MatchDay[] }>(adminApi + '/match-days' + of),
+    request<{ daily: DailyRow[]; season: SeasonRow[] }>(adminApi + '/inventory' + of),
     request<{ manualCode: boolean }>(adminApi + '/gate'),
   ]);
-  return { tournament, days, daily, season, manualCode };
+  return { tournament, days, daily, season, manualCode, live, real };
 }
 
 type Submit = (event: FormEvent<HTMLFormElement>, action: (form: FormData) => Promise<void>, message?: string) => void;
@@ -38,14 +41,15 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
   return <section className="admin-card"><h2>{title}</h2>{children}</section>;
 }
 
-function InventoryForm({ category, date, row, busy, submit }: {
+function InventoryForm({ event: eventId, category, date, row, busy, submit }: {
+  event: number;
   category: Category; date?: string; row?: DailyRow | SeasonRow; busy: boolean; submit: Submit;
 }) {
   const daily = row && 'capacity' in row ? row : undefined;
   return (
     <form className="inventory-form" onSubmit={(event) => submit(event, async (form) => {
       const product = { category, pricePaise: toPaise(form.get('price')), salesOpen: form.has('open') };
-      await request(adminApi + '/inventory', 'PUT', date ? {
+      await request(adminApi + '/inventory?event=' + eventId, 'PUT', date ? {
         ...product, type: 'daily', date, capacity: Number(form.get('capacity')),
         printedReserved: Number(form.get('printed')),
       } : { ...product, type: 'season' });
@@ -75,6 +79,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
   const [data, setData] = useState<AdminData>();
   const [date, setDate] = useState('');
   const [tab, setTab] = useState<Tab>('bookings');
+  const [choice, setChoice] = useState<'live' | 'real'>('live');
   const [opened, setOpened] = useState<string>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -123,7 +128,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
       await action(values);
       if (message) {
         setNotice(message);
-        setData(await loadAdmin());
+        setData(await loadAdmin(choice));
       }
     });
   };
@@ -150,7 +155,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
           {role !== 'ISSUER' && <a href="/scan">Gate scanner ↗</a>}
           {role && <button type="button" disabled={busy} onClick={() => void run(async () => {
             await request(staffApi, 'DELETE');
-            setRole(undefined); setData(undefined); setDate(''); show('bookings');
+            setRole(undefined); setData(undefined); setDate(''); setChoice('live'); show('bookings');
           })}>Sign out</button>}
         </div>
       </header>
@@ -201,21 +206,29 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
         </Panel>
       ) : (
         <>
+          {data.live?.kind === 'TEST' && <p className="admin-test" role="note"><strong>Test event is live.</strong> Customers see {data.live.name}, and tickets issued now are test tickets. {data.real && <button type="button" className="plain" onClick={() => show('setup')}>Open Tournament setup</button>}</p>}
           {sales}
-          {tab === 'payments' && <PaymentSettingsPanel busy={busy} run={run} setNotice={setNotice} />}
+          {(tab === 'setup' || tab === 'payments') && data.live && data.real && data.live.id !== data.real.id && <div className="admin-events" role="group" aria-label="Event to edit">
+            <span>You are editing</span>
+            {([['live', data.live], ['real', data.real]] as const).map(([key, event]) => <button key={key} type="button" aria-pressed={choice === key} disabled={busy}
+              onClick={() => void run(async () => { const next = await loadAdmin(key); setDate(''); setChoice(key); setData(next); })}>{event.name}<small>{key === 'live' ? 'On the website now' : 'Hidden until you switch'}</small></button>)}
+          </div>}
+          {tab === 'payments' && <PaymentSettingsPanel key={data.tournament.id} event={data.tournament.id} live={choice === 'live'} busy={busy} run={run} setNotice={setNotice} />}
           {tab === 'staff' && <StaffPanel busy={busy} run={run} setNotice={setNotice} />}
           {tab === 'setup' && <>
+          {data.live && <EventPanel live={data.live} real={data.real} superAdmin={role === 'SUPER_ADMIN'} busy={busy} run={run} setNotice={setNotice}
+            onChanged={async () => { setChoice('live'); setDate(''); setData(await loadAdmin()); }} />}
           <Panel title={data.tournament.name}>
             <p>{data.tournament.venue} · {formatDate(data.tournament.start_date)} – {formatDate(data.tournament.end_date)} · {data.tournament.time_zone}</p>
           </Panel>
-          <Panel title="Gate scanner">
+          {choice === 'live' && <Panel title="Gate scanner">
             <p>Manual codes are <strong>{data.manualCode ? 'on' : 'off'}</strong>. Turn them on only if QR scanning is failing at the gate. The change applies to every scanner straight away.</p>
             <button type="button" disabled={busy} onClick={() => void run(async () => {
               await request(adminApi + '/gate', 'PUT', { manualCode: !data.manualCode });
               setNotice(`Manual codes are now ${data.manualCode ? 'off' : 'on'}.`);
               setData(await loadAdmin());
             })}>Turn manual codes {data.manualCode ? 'off' : 'on'}</button>
-          </Panel>
+          </Panel>}
           <Panel title="Match days">
             {data.days.length ? <ul className="admin-days">
               {data.days.map((day) => <li key={day.date}>
@@ -223,19 +236,19 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
                   {day.note && <span>{day.status !== 'CANCELLED' && day.previousDate && `Moved from ${formatDate(day.previousDate)}. `}{day.note}</span>}</div>
                 <div className="admin-actions"><span className="admin-badge">{day.status.toLowerCase()}</span>
                   {day.status === 'DRAFT' && <button type="button" disabled={busy} onClick={() => void run(async () => {
-                    await request(adminApi + '/match-days', 'PATCH', { date: day.date, publish: true });
+                    await request(adminApi + '/match-days?event=' + data.tournament!.id, 'PATCH', { date: day.date, publish: true });
                     setNotice(`${formatDate(day.date)} published.`);
-                    setData(await loadAdmin());
+                    setData(await loadAdmin(choice));
                   })}>Publish {formatDate(day.date)}</button>}
                 </div>
-                <DayChanges day={day} days={data.days} busy={busy} run={run} setNotice={setNotice} reload={async () => setData(await loadAdmin())} />
+                <DayChanges event={data.tournament!.id} day={day} days={data.days} busy={busy} run={run} setNotice={setNotice} reload={async () => setData(await loadAdmin(choice))} />
               </li>)}
             </ul> : <p>No match days yet.</p>}
             <form className="admin-form" onSubmit={(event) => {
               const formElement = event.currentTarget;
               submit(event, async (form) => {
                 const newDate = String(form.get('date'));
-                await request(adminApi + '/match-days', 'POST', {
+                await request(adminApi + '/match-days?event=' + data.tournament!.id, 'POST', {
                   date: newDate, gateOpen: form.get('gateOpen') || null,
                   gateClose: form.get('gateClose') || null, publish: form.has('publish'),
                 });
@@ -260,7 +273,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
                 {usableDays.map((day) => <option key={day.date} value={day.date}>{formatDate(day.date)}</option>)}
               </select></label>
               <div className="admin-grid">{ticketCategories.map((category) =>
-                <InventoryForm key={activeDay.date + category} date={activeDay.date} category={category} busy={busy} submit={submit}
+                <InventoryForm key={choice + activeDay.date + category} event={data.tournament!.id} date={activeDay.date} category={category} busy={busy} submit={submit}
                   row={data.daily.find((row) => row.date === activeDay.date && row.category === category)} />)}
               </div>
             </> : <p>Add a match day to set daily prices and capacity.</p>}
@@ -268,7 +281,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
           <Panel title="Season pass inventory">
             <p>Season pass availability uses the lowest remaining capacity across covered match days.</p>
             <div className="admin-grid">{ticketCategories.map((category) =>
-              <InventoryForm key={category} category={category} busy={busy} submit={submit}
+              <InventoryForm key={choice + category} event={data.tournament!.id} category={category} busy={busy} submit={submit}
                 row={data.season.find((row) => row.category === category)} />)}
             </div>
           </Panel>

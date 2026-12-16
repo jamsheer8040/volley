@@ -19,6 +19,7 @@ export default async function Home() {
     : '2–8 Jan 2027';
   return (
     <div className="page" id="top">
+      {tournament?.test && <p className="test-banner" role="note"><strong>TEST EVENT</strong> For testing only. Tickets from this page cannot be used at the real matches.</p>}
       <header className="site-header">
         <a className="wordmark" href="#top" aria-label="Volley home">VOLLEY<span>.</span></a>
         <nav aria-label="Main">

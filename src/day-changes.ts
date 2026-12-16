@@ -1,6 +1,6 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { recordAudit } from './audit.ts';
-import { claimedQuantity, database, withActiveTournamentLock, type ActiveTournament } from './db.ts';
+import { claimedQuantity, database, eventId, withActiveTournamentLock, type ActiveTournament, type EventChoice } from './db.ts';
 import type { Category } from './inventory.ts';
 import { eligibleSeasonDates, isCalendarDate, isClockTime, localDate, type AdmissionDay } from './schedule.ts';
 
@@ -44,13 +44,13 @@ async function payingNow(connection: PoolConnection, dayId: number): Promise<Res
   return { status: 409, error: `${count} ${count === 1 ? 'customer is' : 'customers are'} paying for this day right now. Try again in 10 minutes. To stop new bookings, turn off online sales for this day first.` };
 }
 
-const locked = async (run: (connection: PoolConnection, tournament: ActiveTournament) => Promise<Result>): Promise<Result> =>
+const locked = async (event: EventChoice, run: (connection: PoolConnection, tournament: ActiveTournament) => Promise<Result>): Promise<Result> =>
   await withActiveTournamentLock(async (connection, tournament) => {
     const result = await run(connection, tournament);
     // A refused change must leave nothing behind.
     if (result.status !== 200) await connection.query('ROLLBACK');
     return result;
-  }) ?? { status: 409, error: 'There is no active tournament.' };
+  }, event) ?? { status: 409, error: 'This event is no longer open. Refresh the page.' };
 
 // Rain stopped play after people entered, so their entries no longer use up the tickets. The history keeps them.
 async function releaseEntries(connection: PoolConnection, dayId: number) {
@@ -59,7 +59,7 @@ async function releaseEntries(connection: PoolConnection, dayId: number) {
 }
 
 // The match day keeps its id, so every ticket, pass and entry already linked to it follows to the new date.
-export const moveDay = (staffId: number, from: string, next: NewSchedule, note: string, reentry: boolean) => locked(async (connection, tournament) => {
+export const moveDay = (staffId: number, from: string, next: NewSchedule, note: string, reentry: boolean, event: EventChoice = 'live') => locked(event, async (connection, tournament) => {
   const day = await findDay(connection, tournament.id, from);
   if (!day) return { status: 404, error: 'Match day not found.' };
   if (day.status === 'CANCELLED') return { status: 409, error: 'This match day was cancelled.' };
@@ -86,7 +86,7 @@ export const moveDay = (staffId: number, from: string, next: NewSchedule, note: 
 });
 
 // Closes a day. Unused daily tickets go to another match day with the same codes. Season passes keep their other days.
-export const cancelDay = (staffId: number, from: string, replacement: string | null, note: string, reentry: boolean) => locked(async (connection, tournament) => {
+export const cancelDay = (staffId: number, from: string, replacement: string | null, note: string, reentry: boolean, event: EventChoice = 'live') => locked(event, async (connection, tournament) => {
   const day = await findDay(connection, tournament.id, from);
   if (!day) return { status: 404, error: 'Match day not found.' };
   if (day.status === 'CANCELLED') return { status: 409, error: 'This match day was already cancelled.' };
@@ -138,9 +138,9 @@ export const cancelDay = (staffId: number, from: string, replacement: string | n
 });
 
 // Who holds an unused ticket for a day. After a change, these are the customers to tell.
-export async function dayCustomers(date: string): Promise<DayCustomer[] | null> {
+export async function dayCustomers(date: string, event: EventChoice = 'live'): Promise<DayCustomer[] | null> {
   const [[day]] = await database().execute<(RowDataPacket & { id: number; status: string })[]>(
-    'SELECT md.id, md.status FROM match_days AS md JOIN tournaments AS t ON t.id = md.tournament_id WHERE t.active_slot = 1 AND md.local_date = ?', [date],
+    `SELECT id, status FROM match_days WHERE tournament_id = ${eventId(event)} AND local_date = ?`, [date],
   );
   if (!day) return null;
   const [rows] = await database().execute<(RowDataPacket & DayCustomer)[]>(`
@@ -155,11 +155,11 @@ export async function dayCustomers(date: string): Promise<DayCustomer[] | null> 
 }
 
 // Staff opened the message for this customer. WhatsApp cannot tell us whether it was sent.
-export async function markTold(date: string, reference: string) {
+export async function markTold(date: string, reference: string, event: EventChoice = 'live') {
   const [result] = await database().execute<ResultSetHeader>(`
     UPDATE checkout_hold_days AS chd JOIN bookings AS b ON b.hold_id = chd.hold_id
-    JOIN match_days AS md ON md.id = chd.match_day_id OR md.id = chd.moved_from JOIN tournaments AS t ON t.id = md.tournament_id
-    SET chd.notified_at = UTC_TIMESTAMP(3) WHERE t.active_slot = 1 AND md.local_date = ? AND b.reference = ?
+    JOIN match_days AS md ON md.id = chd.match_day_id OR md.id = chd.moved_from
+    SET chd.notified_at = UTC_TIMESTAMP(3) WHERE md.tournament_id = ${eventId(event)} AND md.local_date = ? AND b.reference = ?
   `, [date, reference]);
   return result.affectedRows > 0;
 }

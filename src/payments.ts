@@ -20,7 +20,8 @@ export async function startPayment(token: string) {
     SELECT b.hold_id AS holdId, b.gateway_order_id AS orderId, b.status, b.amount_paise AS amountPaise, b.currency,
       b.reference, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(3), ch.expires_at) AS secondsLeft, cg.name, cg.email, cg.mobile
     FROM bookings AS b JOIN checkout_holds AS ch ON ch.id = b.hold_id JOIN checkout_guests AS cg ON cg.hold_id = b.hold_id
-    WHERE b.access_hash = ? AND b.channel = 'ONLINE'
+      JOIN tournaments AS t ON t.id = ch.tournament_id
+    WHERE b.access_hash = ? AND b.channel = 'ONLINE' AND t.active_slot = 1
   `, [tokenHash(token)]))[0][0];
   let booking = await find();
   if (!booking) return { status: 404, error: 'Booking not found.' };

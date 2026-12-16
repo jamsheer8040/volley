@@ -1,5 +1,5 @@
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import { database, withActiveTournamentLock } from '../../../../src/db.ts';
+import { database, eventFrom, eventId, withActiveTournamentLock } from '../../../../src/db.ts';
 import { isCalendarDate, isClockTime } from '../../../../src/schedule.ts';
 import { requireAdmin, sameOrigin } from '../../../../src/staff.ts';
 
@@ -10,7 +10,7 @@ export async function GET(request: Request) {
     SELECT local_date AS date, gate_open AS gateOpen, gate_close AS gateClose, status,
       schedule_note AS note, previous_date AS previousDate
     FROM match_days JOIN tournaments ON tournaments.id = match_days.tournament_id
-    WHERE active_slot = 1 ORDER BY local_date
+    WHERE tournaments.id = ${eventId(eventFrom(request))} ORDER BY local_date
   `);
   return Response.json({ days }, { headers: { 'Cache-Control': 'no-store' } });
 }
@@ -29,7 +29,7 @@ export async function PATCH(request: Request) {
       WHERE tournament_id = ? AND local_date = ? AND status IN ('DRAFT', 'PUBLISHED')
     `, [tournament.id, date]);
     return result.affectedRows;
-  });
+  }, eventFrom(request));
   return published ? Response.json({ published: true })
     : Response.json({ error: 'This match day is unavailable for publishing.' }, { status: 409 });
 }
@@ -58,9 +58,9 @@ export async function POST(request: Request) {
         SELECT id, ?, ?, ?, ? FROM tournaments WHERE id = ? AND ? BETWEEN start_date AND end_date
       `, [date, openTime, closeTime, body.publish ? 'PUBLISHED' : 'DRAFT', tournament.id, date]);
       return saved;
-    });
+    }, eventFrom(request));
     if (!result?.affectedRows) {
-      return Response.json({ error: 'The date must fall within the active tournament.' }, { status: 409 });
+      return Response.json({ error: 'The date must fall within the event dates.' }, { status: 409 });
     }
     return Response.json({ id: result.insertId }, { status: 201 });
   } catch (error) {

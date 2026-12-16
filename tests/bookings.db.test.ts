@@ -12,6 +12,10 @@ import { cancelDay, dayCustomers, markTold, moveDay } from '../src/day-changes.t
 import { database } from '../src/db.ts';
 import { reconcileOrder, reconcilePending, startPayment } from '../src/payments.ts';
 import { simulatePayment, testPaymentsEnabled } from '../src/test-payments.ts';
+import { disableTestEvent, startTestEvent } from '../src/events.ts';
+import { POST as eventsRoute } from '../app/api/admin/events/route.ts';
+import { PUT as inventoryRoute } from '../app/api/admin/inventory/route.ts';
+import { GET as daysRoute } from '../app/api/admin/match-days/route.ts';
 import { ticketPdf } from '../src/ticket-pdf.ts';
 import { readTickets } from '../src/tickets.ts';
 import { codeHash, qrHash, ticketCode, ticketQrToken } from '../src/ticket-keys.ts';
@@ -868,4 +872,65 @@ test('payment settings need a usable WhatsApp number and UPI ID', () => {
   assert.deepEqual(parse({ upiId: 'my.club-1@okbank' }), { settings: { mode: 'WHATSAPP', whatsapp: '919800000000', upiId: 'my.club-1@okbank', upiName: null } });
   for (const bad of [{ whatsapp: '' }, { whatsapp: '12345' }, { whatsapp: 'call me 9800000000' }, { upiId: 'person@example.com&am=1' }, { upiId: 'nobank' }, { mode: 'BOTH' }]) assert.ok('error' in parse(bad), JSON.stringify(bad));
   assert.ok('settings' in parsePaymentSettings({ mode: 'ONLINE' }));
+});
+
+test('a test event can be started, prepared around, and disabled without touching the real event', { skip }, async () => {
+  const now = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+  const staffRequest = async (id: number, path: string, method = 'GET', body?: object) => new Request('http://localhost:3000' + path, {
+    method, body: body && JSON.stringify(body), headers: { cookie: 'courtside_staff=' + await createSession(id), origin: 'http://localhost:3000' },
+  });
+  await database().query("INSERT INTO staff (id, email, password_hash, role) VALUES (50, 'super@example.test', 'x', 'SUPER_ADMIN')");
+  try {
+    for (const id of [1, 2]) assert.equal((await eventsRoute(await staffRequest(id, '/api/admin/events', 'POST', { action: 'start_test' }))).status, 403);
+    assert.equal((await disableTestEvent()).status, 409);
+    assert.equal((await eventsRoute(await staffRequest(50, '/api/admin/events', 'POST', { action: 'start_test' }))).status, 200);
+    assert.equal((await startTestEvent()).status, 409);
+    const catalog = (await readCatalog())!;
+    assert.deepEqual([catalog.tournament.test, catalog.tournament.startDate, catalog.days[0].availability.VIP.remaining], [true, now, 50]);
+
+    const practice: HoldRequest = { id: randomUUID(), type: 'daily', category: 'VIP', date: now, quantity: 2 };
+    const sale = { method: 'cash', reference: null, amountPaise: 100000 } as const;
+    const sold = await sellTickets(1, practice, guest({ expectedDates: [now] }), sale);
+    assert.equal(sold.status, 201, sold.error);
+    const token = (await ticketLink(1, sold.reference!)).link!.split('/').pop()!;
+    const set = (await readTickets(token))!;
+    assert.equal(set.test, true);
+    const gate = (value: string) => scanTicket({ staffId: 2, method: 'QR', value, requestId: randomUUID() });
+    assert.equal((await gate(set.tickets[0].qr)).result, 'ALLOWED');
+    await database().query("UPDATE tournaments SET order_mode = 'WHATSAPP', whatsapp_number = '919800000000' WHERE active");
+    const draft = await reserve({ ...practice, id: randomUUID(), quantity: 1 }, guest({ expectedDates: [now] }));
+
+    // The real event can be prepared while it is hidden, and is not mixed up with the live one.
+    const days = async (event: string) => (await (await daysRoute(await staffRequest(1, '/api/admin/match-days?event=' + event))).json()).days.map(({ date }: { date: string }) => date);
+    assert.deepEqual([await days('real'), (await days('live'))[0]], [dates, now]);
+    const [[{ id: testId }]] = await database().query<any[]>('SELECT id FROM tournaments WHERE active');
+    const price = async (event: number, pricePaise: number) => (await inventoryRoute(await staffRequest(1, '/api/admin/inventory?event=' + event, 'PUT', { type: 'season', category: 'VIP', pricePaise, salesOpen: true }))).status;
+    assert.equal(await price(1, 81000), 200);
+
+    assert.equal((await disableTestEvent(50)).status, 200);
+    const after = (await readCatalog())!;
+    assert.deepEqual([after.tournament.test, after.tournament.startDate, after.season.VIP.pricePaise], [false, dates[0], 81000]);
+    // A page still showing the test event must not change the real one.
+    assert.equal(await price(testId, 100), 409);
+    const refused = await gate(set.tickets[1].qr);
+    assert.deepEqual([refused.result, refused.name], ['EVENT_DISABLED', undefined]);
+    assert.equal((await createHold({ ...practice, id: randomUUID() }, guest({ expectedDates: [now] }))).status, 409);
+    assert.equal((await sellTickets(1, { ...practice, id: randomUUID() }, guest({ expectedDates: [now] }), sale)).status, 409);
+    assert.equal((await issueOrder(1, draft.reference, { ...sale, amountPaise: 50000 })).status, 404);
+    assert.equal(await readTickets(token), null);
+    assert.equal((await readBooking(token))!.closed, true);
+    assert.equal((await findBookings('', 'all')).bookings.length, 0);
+
+    // Once real customers have booked, a test event may not take the real one off the website.
+    await reserve(daily());
+    assert.equal((await startTestEvent(50)).status, 409);
+  } finally {
+    const test = "(SELECT id FROM (SELECT id FROM tournaments WHERE kind = 'TEST') AS t)";
+    for (const table of ['scan_attempts', 'admissions', 'audit_log', 'tickets', 'payments', 'bookings', 'checkout_holds']) await database().query('DELETE FROM ??', [table]);
+    await database().query(`DELETE i FROM match_day_inventory AS i JOIN match_days AS d ON d.id = i.match_day_id WHERE d.tournament_id IN ${test}`);
+    for (const table of ['season_products', 'match_days']) await database().query(`DELETE FROM ?? WHERE tournament_id IN ${test}`, [table]);
+    await database().query("DELETE FROM tournaments WHERE kind = 'TEST'");
+    await database().query('UPDATE tournaments SET active = TRUE');
+    await database().query('UPDATE season_products SET price_paise = 80000');
+  }
 });

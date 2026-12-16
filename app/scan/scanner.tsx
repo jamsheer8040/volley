@@ -14,6 +14,7 @@ type Outcome = { kind: 'scan'; scan: Scan } | { kind: 'offline'; attempt: Attemp
 const titles: Record<ScanResult, string> = {
   ALLOWED: 'Entry allowed', ALREADY_USED: 'Already used', WRONG_DAY: 'Wrong match day', EXPIRED: 'Expired',
   INVALID: 'Invalid ticket', BLOCKED: 'Ticket blocked', MANUAL_DISABLED: 'Manual codes are off', TOO_MANY_CODES: 'Too many wrong codes',
+  EVENT_DISABLED: 'Test event disabled',
 };
 const dayText = (date: string) => new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 
@@ -214,6 +215,7 @@ export default function Scanner() {
               {scan.result === 'ALREADY_USED' && scan.admittedAt && <p>Entered {new Date(scan.admittedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: summary?.timeZone })}</p>}
               {scan.result === 'WRONG_DAY' && scan.nextDate && <p>Valid from {dayText(scan.nextDate)}</p>}
               {scan.result === 'TOO_MANY_CODES' && <p>Wait 15 minutes, or scan the QR code.</p>}
+              {scan.result === 'EVENT_DISABLED' && <p>Contact admin. This ticket is from a test event and cannot be used.</p>}
               {scan.result === 'MANUAL_DISABLED' && <p>Scan the QR code, or ask an admin to turn manual codes on.</p>}
               <button type="button" autoFocus onClick={next}>Next ticket</button>
             </>

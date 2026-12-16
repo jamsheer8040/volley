@@ -11,10 +11,12 @@ export type Booking = {
   reference: string; status: BookingStatus; name: string; email: string; mobile: string; channel: Channel;
   category: Category; type: 'daily' | 'season'; quantity: number; amountPaise: number;
   expiresAt: string; dates: string[]; notes: { date: string; note: string }[]; tournament: string; venue: string; timeZone: string;
+  // A test event's tickets only work while that event is on the website.
+  testEvent: boolean; closed: boolean;
   orderId: string | null; ticketCount: number; issue: 'AMOUNT_MISMATCH' | 'SOLD_OUT' | 'DATE_PASSED' | null;
 };
 
-type BookingRow = RowDataPacket & Omit<Booking, 'dates' | 'notes'> & { holdId: string };
+type BookingRow = RowDataPacket & Omit<Booking, 'dates' | 'notes' | 'testEvent' | 'closed'> & { holdId: string; kind: string; live: number };
 
 export type BookedDay = { date: string; note: string | null; cancelled: boolean; gateOpen: string | null; gateClose: string | null };
 
@@ -47,7 +49,7 @@ export async function readBooking(token: string): Promise<Booking | null> {
       b.gateway_order_id AS orderId,
       (SELECT COUNT(*) FROM tickets WHERE tickets.hold_id = b.hold_id) AS ticketCount,
       (SELECT issue FROM payments WHERE payments.hold_id = b.hold_id AND issue <> 'EXTRA_CHARGE' LIMIT 1) AS issue,
-      t.name AS tournament, t.venue, t.time_zone AS timeZone
+      t.name AS tournament, t.venue, t.time_zone AS timeZone, t.kind, t.active AS live
     FROM bookings AS b JOIN checkout_holds AS ch ON ch.id = b.hold_id
     JOIN checkout_guests AS cg ON cg.hold_id = b.hold_id
     JOIN tournaments AS t ON t.id = ch.tournament_id
@@ -55,9 +57,9 @@ export async function readBooking(token: string): Promise<Booking | null> {
   `, [tokenHash(token)]);
   if (!row) return null;
   const days = await bookedDays(row.holdId);
-  const { holdId: _, ...booking } = row;
+  const { holdId: _, kind, live, ...booking } = row;
   return {
-    ...booking, amountPaise: Number(row.amountPaise),
+    ...booking, testEvent: kind === 'TEST', closed: kind !== 'REAL' && !live, amountPaise: Number(row.amountPaise),
     expiresAt: row.expiresAt.replace(' ', 'T') + 'Z', dates: activeDays(days).map(({ date }) => date),
     notes: days.flatMap(({ date, note }) => note ? [{ date, note }] : []),
   };

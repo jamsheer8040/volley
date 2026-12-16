@@ -5,9 +5,9 @@ import type { OrderMode, PaymentSettings } from '../../src/payment-settings.ts';
 import { request, type PanelProps } from './request.ts';
 
 type Loaded = { settings: PaymentSettings; onlineReady: boolean };
-const api = '/api/admin/payment-settings';
 
-export default function PaymentSettingsPanel({ busy, run, setNotice }: PanelProps) {
+export default function PaymentSettingsPanel({ event, live, busy, run, setNotice }: PanelProps & { event: number; live: boolean }) {
+  const api = '/api/admin/payment-settings?event=' + event;
   const [loaded, setLoaded] = useState<Loaded>();
   const [mode, setMode] = useState<OrderMode>('ONLINE');
   const load = async () => {
@@ -27,10 +27,10 @@ export default function PaymentSettingsPanel({ busy, run, setNotice }: PanelProp
   return (
     <section className="admin-card">
       <h2>Payment settings</h2>
-      <p>Now in use: <strong>{settings.mode === 'ONLINE' ? 'online payment' : 'WhatsApp orders'}</strong>. A change applies to new bookings only. Staff can issue tickets in both modes.</p>
-      <form className="admin-form" onSubmit={(event) => {
-        event.preventDefault();
-        const form = new FormData(event.currentTarget);
+      <p>{live ? 'Now in use' : 'Ready for this event'}: <strong>{settings.mode === 'ONLINE' ? 'online payment' : 'WhatsApp orders'}</strong>. A change applies to new bookings only. Staff can issue tickets in both modes.</p>
+      <form className="admin-form" onSubmit={(submitted) => {
+        submitted.preventDefault();
+        const form = new FormData(submitted.currentTarget);
         void run(async () => {
           await request(api, 'PUT', { mode, whatsapp: form.get('whatsapp'), upiId: form.get('upiId'), upiName: form.get('upiName') });
           await load();

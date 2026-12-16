@@ -1,5 +1,5 @@
 import type { RowDataPacket } from 'mysql2/promise';
-import { claimedQuantity, database, withActiveTournamentLock } from '../../../../src/db.ts';
+import { claimedQuantity, database, eventFrom, eventId, withActiveTournamentLock } from '../../../../src/db.ts';
 import { isCategory, isUnsignedInt } from '../../../../src/inventory.ts';
 import { isCalendarDate } from '../../../../src/schedule.ts';
 import { requireAdmin, sameOrigin } from '../../../../src/staff.ts';
@@ -12,12 +12,12 @@ export async function GET(request: Request) {
       daily_price_paise AS pricePaise, daily_sales_open AS salesOpen
     FROM match_day_inventory JOIN match_days ON match_days.id = match_day_id
     JOIN tournaments ON tournaments.id = match_days.tournament_id
-    WHERE active_slot = 1 ORDER BY local_date, category
+    WHERE tournaments.id = ${eventId(eventFrom(request))} ORDER BY local_date, category
   `);
   const [season] = await database().query<RowDataPacket[]>(`
     SELECT category, price_paise AS pricePaise, sales_open AS salesOpen
     FROM season_products JOIN tournaments ON tournaments.id = season_products.tournament_id
-    WHERE active_slot = 1 ORDER BY category
+    WHERE tournaments.id = ${eventId(eventFrom(request))} ORDER BY category
   `);
   return Response.json({ daily, season }, { headers: { 'Cache-Control': 'no-store' } });
 }
@@ -39,9 +39,9 @@ export async function PUT(request: Request) {
       ON DUPLICATE KEY UPDATE price_paise = ?, sales_open = ?
       `, [tournament.id, category, pricePaise, salesOpen, pricePaise, salesOpen]);
       return true;
-    });
+    }, eventFrom(request));
     return saved ? Response.json({ saved: true })
-      : Response.json({ error: 'No active tournament.' }, { status: 409 });
+      : Response.json({ error: 'This event is no longer open. Refresh the page.' }, { status: 409 });
   }
   if (type !== 'daily' || !isCalendarDate(date) || !isUnsignedInt(capacity) ||
       !isUnsignedInt(printedReserved) || printedReserved > capacity) {
@@ -63,9 +63,9 @@ export async function PUT(request: Request) {
       ON DUPLICATE KEY UPDATE capacity = ?, printed_reserved = ?, daily_price_paise = ?, daily_sales_open = ?
     `, [day.id, category, capacity, printedReserved, pricePaise, salesOpen, capacity, printedReserved, pricePaise, salesOpen]);
     return 'saved';
-  });
+  }, eventFrom(request));
   if (result === 'saved') return Response.json({ saved: true });
   const error = result === 'held' ? 'Online capacity cannot be reduced below paid bookings and active reservations.'
-    : 'No matching match day in the active tournament.';
+    : 'No matching match day in this event.';
   return Response.json({ error }, { status: 409 });
 }
