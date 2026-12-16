@@ -1,0 +1,14 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: courtside
+      MYSQL_USER: courtside
+      MYSQL_PASSWORD: local-development-only
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - database:/var/lib/mysql
+volumes:
+  database:

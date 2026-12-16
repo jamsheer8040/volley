@@ -1,0 +1,48 @@
+import TicketSelector from './ticket-selector';
+import ThemeSwitch from './theme-switch';
+import { readCatalog } from '../src/catalog.ts';
+
+export const dynamic = 'force-dynamic';
+
+const eventDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' });
+
+export default async function Home() {
+  const catalog = process.env.DATABASE_URL ? await readCatalog() : undefined;
+  const tournament = catalog?.tournament;
+  const dateRange = tournament
+    ? eventDate.formatRange(new Date(tournament.startDate), new Date(tournament.endDate))
+    : '22–24 Jan 2027';
+  return (
+    <div className="page" id="top">
+      <header className="site-header">
+        <a className="wordmark" href="#top" aria-label="Volley home">VOLLEY<span>.</span></a>
+        <nav aria-label="Main">
+          <span className="edition">{tournament?.name ?? 'Championship 2027'}</span>
+          <a href="#schedule">Schedule</a>
+          <ThemeSwitch />
+          <a className="nav-book" href="#tickets">Book now ↗</a>
+        </nav>
+      </header>
+      <main>
+        <section className="hero" aria-labelledby="hero-title">
+          <div className="hero-copy">
+            <p className="eyebrow">✷ The 2027 edition</p>
+            <h1 id="hero-title">Above<br /><em>the net.</em></h1>
+            <p className="hero-event">{tournament?.name ?? 'Volleyball Championship'}</p>
+            <p className="hero-description">Big hits. Bigger moments.<br />Experience the game live.</p>
+            {catalog !== null && <ul className="event-details" aria-label="Event details">
+              <li>▣ {dateRange}</li><li>♦ {tournament?.venue ?? 'Volleyball Arena'}</li>
+            </ul>}
+          </div>
+          <div className="hero-art" role="img" aria-label="SASC All India Volley 2027 tournament logo set" />
+        </section>
+        <div className="ribbon" aria-hidden="true">Rise. <span>✷</span> Spike. <span>✷</span> Conquer. <span>✷</span> Feel the energy.</div>
+        <TicketSelector catalog={catalog} checkoutEnabled={Boolean(catalog && process.env.CHECKOUT_HOLDS_ENABLED === 'true' && process.env.APP_ORIGIN)} />
+      </main>
+      <footer className="site-footer">
+        <div><a href="#top" className="wordmark">VOLLEY<span>.</span></a><p>For the love of the game.</p></div>
+        <p className="eyebrow">2027 © Event concept</p>
+      </footer>
+    </div>
+  );
+}

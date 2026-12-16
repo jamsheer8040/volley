@@ -1,0 +1,259 @@
+'use client';
+
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { ticketCategories, type Category } from '../../src/inventory.ts';
+
+type Tournament = { name: string; venue: string; time_zone: string; start_date: string; end_date: string };
+type MatchDay = { date: string; gateOpen: string | null; gateClose: string | null; status: 'DRAFT' | 'PUBLISHED' | 'CANCELLED' };
+type SeasonRow = { category: Category; pricePaise: number; salesOpen: number | boolean };
+type DailyRow = SeasonRow & { date: string; capacity: number; printedReserved: number };
+type AdminData = { tournament: Tournament | null; days: MatchDay[]; daily: DailyRow[]; season: SeasonRow[] };
+type Role = 'ADMIN' | 'SCANNER';
+const staffApi = '/api/staff/session';
+const adminApi = '/api/admin';
+
+class RequestError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+
+async function request<T>(url: string, method = 'GET', data?: object): Promise<T> {
+  const response = await fetch(url, {
+    method, cache: 'no-store',
+    ...(data ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : {}),
+  });
+  if (response.status === 204) return undefined as T;
+  const result = await response.json().catch(() => null);
+  if (!response.ok) throw new RequestError(result?.error ?? 'The server could not complete the request. Try again.', response.status);
+  return result as T;
+}
+
+async function loadAdmin(): Promise<AdminData> {
+  const [{ tournament }, { days }, { daily, season }] = await Promise.all([
+    request<{ tournament: Tournament | null }>(adminApi + '/tournament'),
+    request<{ days: MatchDay[] }>(adminApi + '/match-days'),
+    request<{ daily: DailyRow[]; season: SeasonRow[] }>(adminApi + '/inventory'),
+  ]);
+  return { tournament, days, daily, season };
+}
+
+type Submit = (event: FormEvent<HTMLFormElement>, action: (form: FormData) => Promise<void>, message?: string) => void;
+const toPaise = (entry: FormDataEntryValue | null) => Math.round(Number(entry) * 100);
+const formatDate = (date: string) => new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', {
+  day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+});
+
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="admin-card"><h2>{title}</h2>{children}</section>;
+}
+
+function InventoryForm({ category, date, row, busy, submit }: {
+  category: Category; date?: string; row?: DailyRow | SeasonRow; busy: boolean; submit: Submit;
+}) {
+  const daily = row && 'capacity' in row ? row : undefined;
+  return (
+    <form className="inventory-form" onSubmit={(event) => submit(event, async (form) => {
+      const product = { category, pricePaise: toPaise(form.get('price')), salesOpen: form.has('open') };
+      await request(adminApi + '/inventory', 'PUT', date ? {
+        ...product, type: 'daily', date, capacity: Number(form.get('capacity')),
+        printedReserved: Number(form.get('printed')),
+      } : { ...product, type: 'season' });
+    }, date ? `${category} inventory saved for ${formatDate(date)}.` : `${category} season pass saved.`)}>
+      <fieldset disabled={busy}>
+        <legend>{category}</legend>
+        <div className="inventory-fields">
+          <label>Price (₹)<input name="price" type="number" min="0.01" max="42949672.95" step="0.01" required defaultValue={row ? row.pricePaise / 100 : ''} /></label>
+          {date && <>
+            <label>Total capacity<input name="capacity" type="number" min="0" max="4294967295" step="1" required defaultValue={daily?.capacity ?? ''} /></label>
+            <label>Printed allocation<input name="printed" type="number" min="0" max="4294967295" step="1" required defaultValue={daily?.printedReserved ?? 0} /></label>
+          </>}
+        </div>
+        <div className="admin-actions">
+          <label className="admin-check"><input name="open" type="checkbox" defaultChecked={Boolean(row?.salesOpen)} /> Online sales open</label>
+          <button type="submit">Save {category}</button>
+        </div>
+      </fieldset>
+    </form>
+  );
+}
+
+export default function AdminPanel({ configured }: { configured: boolean }) {
+  const [role, setRole] = useState<Role>();
+  const [checking, setChecking] = useState(configured);
+  const [busy, setBusy] = useState(false);
+  const [data, setData] = useState<AdminData>();
+  const [date, setDate] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    if (!configured) return;
+    let active = true;
+    request<{ role: Role }>(staffApi).then(async ({ role: staffRole }) => {
+      if (!active) return;
+      setRole(staffRole);
+      if (staffRole === 'ADMIN') {
+        const current = await loadAdmin();
+        if (active) setData(current);
+      }
+    }).catch((failure) => {
+      if (!active) return;
+      if (failure instanceof RequestError && failure.status === 401) setRole(undefined);
+      else setError(failure instanceof Error ? failure.message : 'Unable to load the admin panel.');
+    }).finally(() => { if (active) setChecking(false); });
+    return () => { active = false; };
+  }, [configured]);
+
+  async function run(action: () => Promise<void>) {
+    if (busy) return;
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      await action();
+    } catch (failure) {
+      if (role && failure instanceof RequestError && failure.status === 401) {
+        setRole(undefined);
+        setData(undefined);
+      }
+      setError(failure instanceof Error ? failure.message : 'Unable to complete the request.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const submit: Submit = (event, action, message) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    void run(async () => {
+      await action(values);
+      if (message) {
+        setNotice(message);
+        setData(await loadAdmin());
+      }
+    });
+  };
+
+  const usableDays = data?.days.filter((day) => day.status !== 'CANCELLED') ?? [];
+  const activeDay = usableDays.find((day) => day.date === date) ?? usableDays[0];
+
+  return (
+    <main className="admin-shell">
+      <header className="admin-top">
+        <div><p className="eyebrow">Courtside</p><h1>Tournament admin</h1></div>
+        <div className="admin-links">
+          <a href="/">Public ticket page ↗</a>
+          {role && <button type="button" disabled={busy} onClick={() => void run(async () => {
+            await request(staffApi, 'DELETE');
+            setRole(undefined); setData(undefined); setDate('');
+          })}>Sign out</button>}
+        </div>
+      </header>
+      {error && <p role="alert" className="admin-error">{error}</p>}
+      {notice && <p role="status" className="admin-notice">{notice}</p>}
+      {!configured ? (
+        <Panel title="Admin setup required"><p>Configure the database connection and application origin, run the migrations, and create an admin account to sign in.</p></Panel>
+      ) : checking ? <p role="status">Checking your session…</p> : !role ? (
+        <Panel title="Admin sign-in">
+          <form className="admin-form" onSubmit={(event) => submit(event, async (form) => {
+            const { role: staffRole } = await request<{ role: Role }>(staffApi, 'POST', {
+              email: form.get('email'), password: form.get('password'),
+            });
+            setRole(staffRole);
+            if (staffRole === 'ADMIN') setData(await loadAdmin());
+          })}>
+            <fieldset disabled={busy}>
+              <label>Email address<input name="email" type="email" autoComplete="username" required /></label>
+              <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
+              <button type="submit">{busy ? 'Signing in…' : 'Sign in'}</button>
+            </fieldset>
+          </form>
+        </Panel>
+      ) : role !== 'ADMIN' ? (
+        <Panel title="Admin account required"><p>This account has scanner access. Sign out and use a tournament admin account.</p></Panel>
+      ) : !data ? (
+        <Panel title="Tournament settings"><button type="button" disabled={busy} onClick={() => void run(async () => setData(await loadAdmin()))}>Load settings</button></Panel>
+      ) : !data.tournament ? (
+        <Panel title="Create the tournament">
+          <form className="admin-form" onSubmit={(event) => submit(event, async (form) => {
+            await request(adminApi + '/tournament', 'POST', {
+              name: form.get('name'), venue: form.get('venue'), timeZone: form.get('timeZone'),
+              startDate: form.get('startDate'), endDate: form.get('endDate'),
+            });
+          }, 'Tournament created.')}>
+            <fieldset disabled={busy}>
+              <label>Tournament name<input name="name" maxLength={160} required /></label>
+              <label>Venue<input name="venue" maxLength={200} required /></label>
+              <label>Tournament time zone<input name="timeZone" maxLength={100} defaultValue="Asia/Kolkata" required /></label>
+              <div className="admin-cols">
+                <label>Start date<input name="startDate" type="date" required /></label>
+                <label>End date<input name="endDate" type="date" required /></label>
+              </div>
+              <button type="submit">Create tournament</button>
+            </fieldset>
+          </form>
+        </Panel>
+      ) : (
+        <>
+          <Panel title={data.tournament.name}>
+            <p>{data.tournament.venue} · {formatDate(data.tournament.start_date)} – {formatDate(data.tournament.end_date)} · {data.tournament.time_zone}</p>
+          </Panel>
+          <Panel title="Match days">
+            {data.days.length ? <ul className="admin-days">
+              {data.days.map((day) => <li key={day.date}>
+                <div><strong>{formatDate(day.date)}</strong><span>{day.gateOpen?.slice(0, 5) ?? 'Opening not set'} · {day.gateClose?.slice(0, 5) ?? 'Closing not set'}</span></div>
+                <div className="admin-actions"><span className="admin-badge">{day.status.toLowerCase()}</span>
+                  {day.status === 'DRAFT' && <button type="button" disabled={busy} onClick={() => void run(async () => {
+                    await request(adminApi + '/match-days', 'PATCH', { date: day.date, publish: true });
+                    setNotice(`${formatDate(day.date)} published.`);
+                    setData(await loadAdmin());
+                  })}>Publish {formatDate(day.date)}</button>}
+                </div>
+              </li>)}
+            </ul> : <p>No match days yet.</p>}
+            <form className="admin-form" onSubmit={(event) => {
+              const formElement = event.currentTarget;
+              submit(event, async (form) => {
+                const newDate = String(form.get('date'));
+                await request(adminApi + '/match-days', 'POST', {
+                  date: newDate, gateOpen: form.get('gateOpen') || null,
+                  gateClose: form.get('gateClose') || null, publish: form.has('publish'),
+                });
+                setDate(newDate);
+                formElement.reset();
+              }, 'Match day added.');
+            }}>
+              <fieldset disabled={busy}>
+                <div className="admin-cols">
+                  <label>Match date<input name="date" type="date" required min={data.tournament.start_date} max={data.tournament.end_date} /></label>
+                  <label>Gate opens<input name="gateOpen" type="time" /></label>
+                  <label>Gate closes<input name="gateClose" type="time" /></label>
+                </div>
+                <label className="admin-check"><input name="publish" type="checkbox" /> Publish immediately</label>
+                <button type="submit">Add match day</button>
+              </fieldset>
+            </form>
+          </Panel>
+          <Panel title="Daily ticket inventory">
+            {activeDay ? <>
+              <label className="admin-date">Match day<select value={activeDay.date} disabled={busy} onChange={(event) => setDate(event.target.value)}>
+                {usableDays.map((day) => <option key={day.date} value={day.date}>{formatDate(day.date)}</option>)}
+              </select></label>
+              <div className="admin-grid">{ticketCategories.map((category) =>
+                <InventoryForm key={activeDay.date + category} date={activeDay.date} category={category} busy={busy} submit={submit}
+                  row={data.daily.find((row) => row.date === activeDay.date && row.category === category)} />)}
+              </div>
+            </> : <p>Add a match day to set daily prices and capacity.</p>}
+          </Panel>
+          <Panel title="Season pass inventory">
+            <p>Season pass availability uses the lowest remaining capacity across covered match days.</p>
+            <div className="admin-grid">{ticketCategories.map((category) =>
+              <InventoryForm key={category} category={category} busy={busy} submit={submit}
+                row={data.season.find((row) => row.category === category)} />)}
+            </div>
+          </Panel>
+        </>
+      )}
+    </main>
+  );
+}
