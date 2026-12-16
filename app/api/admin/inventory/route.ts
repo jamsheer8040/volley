@@ -1,5 +1,5 @@
 import type { RowDataPacket } from 'mysql2/promise';
-import { database, withActiveTournamentLock } from '../../../../src/db.ts';
+import { claimedQuantity, database, withActiveTournamentLock } from '../../../../src/db.ts';
 import { isCategory, isUnsignedInt } from '../../../../src/inventory.ts';
 import { isCalendarDate } from '../../../../src/schedule.ts';
 import { requireAdmin, sameOrigin } from '../../../../src/staff.ts';
@@ -53,9 +53,7 @@ export async function PUT(request: Request) {
     `, [tournament.id, date]);
     if (!day) return 'missing';
     const [[existing]] = await connection.execute<(RowDataPacket & { held: string })[]>(`
-      SELECT COALESCE(SUM(ch.quantity), 0) AS held
-      FROM checkout_hold_days AS hd JOIN checkout_holds AS ch ON ch.id = hd.hold_id
-      WHERE hd.match_day_id = ? AND ch.category = ? AND ch.expires_at > UTC_TIMESTAMP(3)
+      SELECT ${claimedQuantity('?', '?')} AS held
     `, [day.id, category]);
     if (capacity - printedReserved < Number(existing.held)) return 'held';
     await connection.execute(`
@@ -67,7 +65,7 @@ export async function PUT(request: Request) {
     return 'saved';
   });
   if (result === 'saved') return Response.json({ saved: true });
-  const error = result === 'held' ? 'Online capacity cannot be reduced below active reservations.'
+  const error = result === 'held' ? 'Online capacity cannot be reduced below paid bookings and active reservations.'
     : 'No matching match day in the active tournament.';
   return Response.json({ error }, { status: 409 });
 }

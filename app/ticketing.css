@@ -331,3 +331,10 @@ html[data-theme="warm"] .checkout { background: #ff790a; color: #17130e; border-
 html[data-theme="warm"] .checkout:disabled { background: #ffe0bd; color: #704b34; border-color: #e9bb89; }
 html[data-theme="warm"] .site-footer { background: #fffcf2; }
 html[data-theme="warm"] dialog::backdrop { background: #21140280; }
+
+.booking-page { max-width: 620px; padding: 28px 24px; }
+.booking-page h1 { margin: 28px 0 8px; font-size: 32px; }
+.booking-page dl { margin: 24px 0; border-top: 1px solid var(--line); }
+.booking-page dl > div { display: grid; grid-template-columns: 130px minmax(0,1fr); gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.booking-page dt { color: var(--muted); }
+.booking-page dd { margin: 0; overflow-wrap: anywhere; }

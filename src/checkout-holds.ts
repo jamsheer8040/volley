@@ -1,8 +1,9 @@
 import type { RowDataPacket } from 'mysql2/promise';
-import { withActiveTournamentLock } from './db.ts';
+import { claimedQuantity, withActiveTournamentLock } from './db.ts';
 import { dailyAvailability, seasonAvailability, type Category, type DayInventory, type SeasonProduct } from './inventory.ts';
 import { eligibleSeasonDates, type AdmissionDay } from './schedule.ts';
 import { holdExpiration } from './hold-rules.ts';
+import { bookingToken, newReference, tokenHash } from './booking-keys.ts';
 import { matchesGuestQuote, type GuestCheckout } from './guest-checkout.ts';
 
 export type HoldRequest = {
@@ -15,29 +16,31 @@ type MatchDay = RowDataPacket & AdmissionDay & { id: number };
 type HoldRow = RowDataPacket & {
   tournamentId: number; id: string; category: Category; ticketType: HoldRequest['type'];
   quantity: number; unitPricePaise: number; requestedDate: string | null; expiresAt: string;
+  reference: string;
 };
 
 const asUtc = (value: string) => new Date(value.replace(' ', 'T') + 'Z');
 const sqlDateTime = (value: Date) => value.toISOString().slice(0, -1).replace('T', ' ');
 
-function holdSummary(hold: Pick<HoldRow, 'id' | 'quantity' | 'unitPricePaise'>, expiresAt: Date, dates: string[]) {
+function holdSummary(hold: Pick<HoldRow, 'id' | 'quantity' | 'unitPricePaise' | 'reference'>, expiresAt: Date, dates: string[]) {
   return {
-    id: hold.id, expiresAt: expiresAt.toISOString(), quantity: hold.quantity,
+    id: hold.id, reference: hold.reference, token: bookingToken(hold.id), expiresAt: expiresAt.toISOString(), quantity: hold.quantity,
     dates, unitPricePaise: hold.unitPricePaise, totalPaise: hold.quantity * hold.unitPricePaise,
   };
 }
 
-export async function createHold(request: HoldRequest, guest?: GuestCheckout) {
+export async function createHold(request: HoldRequest, guest: GuestCheckout) {
   return await withActiveTournamentLock(async (connection, tournament) => {
     const [[clock]] = await connection.query<(RowDataPacket & { currentUtc: string })[]>('SELECT UTC_TIMESTAMP(3) AS currentUtc');
     const now = asUtc(clock.currentUtc);
     const [[previous]] = await connection.execute<HoldRow[]>(`
       SELECT id, tournament_id AS tournamentId, category, ticket_type AS ticketType, quantity,
-        unit_price_paise AS unitPricePaise, requested_date AS requestedDate, expires_at AS expiresAt
+        unit_price_paise AS unitPricePaise, requested_date AS requestedDate, expires_at AS expiresAt,
+        (SELECT reference FROM bookings WHERE hold_id = checkout_holds.id) AS reference
       FROM checkout_holds WHERE id = ?
     `, [request.id]);
     if (previous) {
-      if (previous.tournamentId !== tournament.id || previous.category !== request.category ||
+      if (!previous.reference || previous.tournamentId !== tournament.id || previous.category !== request.category ||
           previous.ticketType !== request.type || previous.quantity !== request.quantity || previous.requestedDate !== request.date) {
         return { status: 409, error: 'This reservation key is already in use.' };
       }
@@ -46,9 +49,8 @@ export async function createHold(request: HoldRequest, guest?: GuestCheckout) {
       const [[contact]] = await connection.execute<(RowDataPacket & Pick<GuestCheckout, 'name' | 'mobile' | 'email' | 'policyVersion'>)[]>(`
         SELECT name, mobile, email, policy_version AS policyVersion FROM checkout_guests WHERE hold_id = ?
       `, [request.id]);
-      if (Boolean(contact) !== Boolean(guest) ||
-          (guest && (contact.name !== guest.name || contact.mobile !== guest.mobile ||
-            contact.email !== guest.email || contact.policyVersion !== guest.policyVersion))) {
+      if (!contact || contact.name !== guest.name || contact.mobile !== guest.mobile ||
+          contact.email !== guest.email || contact.policyVersion !== guest.policyVersion) {
         return { status: 409, error: 'This reservation key is already in use.' };
       }
       const [days] = await connection.execute<(RowDataPacket & { date: string })[]>(`
@@ -56,7 +58,7 @@ export async function createHold(request: HoldRequest, guest?: GuestCheckout) {
         WHERE hold_id = ? ORDER BY local_date
       `, [request.id]);
       const dates = days.map(({ date }) => date);
-      if (guest && !matchesGuestQuote(guest, previous.unitPricePaise, dates)) {
+      if (!matchesGuestQuote(guest, previous.unitPricePaise, dates)) {
         return { status: 409, error: 'This reservation key is already in use.' };
       }
       return { status: 200, hold: holdSummary(previous, expiresAt, dates) };
@@ -74,14 +76,9 @@ export async function createHold(request: HoldRequest, guest?: GuestCheckout) {
       SELECT inventory.match_day_id AS dayId, inventory.category, inventory.capacity,
         inventory.printed_reserved AS printedReserved, inventory.daily_price_paise AS pricePaise,
         inventory.daily_sales_open AS salesOpen,
-        (
-          SELECT COALESCE(SUM(ch.quantity), 0)
-          FROM checkout_hold_days AS hd JOIN checkout_holds AS ch ON ch.id = hd.hold_id
-          WHERE hd.match_day_id = inventory.match_day_id
-            AND ch.category = inventory.category AND ch.expires_at > ?
-        ) AS heldQuantity
+        ${claimedQuantity('inventory.match_day_id', 'inventory.category')} AS heldQuantity
       FROM match_day_inventory AS inventory WHERE inventory.match_day_id IN (?) AND inventory.category = ?
-    `, [sqlDateTime(now), covered.map(({ id }) => id), request.category]);
+    `, [covered.map(({ id }) => id), request.category]);
     const inventory = covered.map(({ id }) => rows.filter(({ dayId }) => dayId === id));
     const [season] = request.type === 'season'
       ? await connection.execute<(RowDataPacket & SeasonProduct)[]>(`
@@ -99,7 +96,7 @@ export async function createHold(request: HoldRequest, guest?: GuestCheckout) {
       return { status: 409, error: 'Please reduce the ticket quantity.', remaining: offer.remaining };
     }
     const dates = covered.map(({ date }) => date);
-    if (guest && !matchesGuestQuote(guest, offer.pricePaise, dates)) {
+    if (!matchesGuestQuote(guest, offer.pricePaise, dates)) {
       return { status: 409, error: 'The ticket price or covered dates changed. Refresh availability and review your selection.' };
     }
 
@@ -111,14 +108,16 @@ export async function createHold(request: HoldRequest, guest?: GuestCheckout) {
     await connection.query('INSERT INTO checkout_hold_days (hold_id, match_day_id) VALUES ?', [
       covered.map(({ id }) => [request.id, id]),
     ]);
-    if (guest) {
-      await connection.execute(`
-        INSERT INTO checkout_guests (hold_id, name, mobile, email, policy_version, accepted_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `, [request.id, guest.name, guest.mobile, guest.email, guest.policyVersion, sqlDateTime(now)]);
-    }
+    await connection.execute(`
+      INSERT INTO checkout_guests (hold_id, name, mobile, email, policy_version, accepted_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `, [request.id, guest.name, guest.mobile, guest.email, guest.policyVersion, sqlDateTime(now)]);
+    const reference = newReference();
+    await connection.execute(`
+      INSERT INTO bookings (hold_id, reference, access_hash, amount_paise, created_at) VALUES (?, ?, ?, ?, ?)
+    `, [request.id, reference, tokenHash(bookingToken(request.id)), request.quantity * offer.pricePaise, sqlDateTime(now)]);
     return { status: 201, hold: holdSummary({
-      id: request.id, quantity: request.quantity, unitPricePaise: offer.pricePaise,
+      id: request.id, reference, quantity: request.quantity, unitPricePaise: offer.pricePaise,
     }, expiresAt, dates) };
   }) ?? { status: 409, error: 'There is no active tournament.' };
 }

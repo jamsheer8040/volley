@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { checkoutPolicy } from '../src/guest-checkout.ts';
 import type { Category } from '../src/inventory.ts';
 
-type Hold = { id: string; expiresAt: string; totalPaise: number };
+type Hold = { reference: string; token: string; expiresAt: string; totalPaise: number };
 type Props = {
   enabled: boolean;
   type: 'daily' | 'season';
@@ -91,7 +91,8 @@ export default function CheckoutReview({
           <div className="checkout-result" role="status">
             {expired ? <><strong>Reservation expired</strong><p>Refresh availability to make a new selection.</p><a className="nav-book" href="/">Refresh availability</a></>
               : <><strong>Tickets held until {expiryTime.format(new Date(hold.expiresAt))}</strong>
-                <p className="checkout-reference">Reservation {hold.id}</p><p>Test reservation only. No payment was taken and no ticket was issued.</p></>}
+                <p className="checkout-reference">Booking reference <strong>{hold.reference}</strong></p><p>Test reservation only. No payment was taken and no ticket was issued.</p>
+                <a className="nav-book" href={`/booking/${hold.token}`}>View booking</a></>}
           </div>
         ) : (
           <form className="checkout-fields" onSubmit={reserve}>

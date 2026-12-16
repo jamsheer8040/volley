@@ -1,5 +1,5 @@
 import type { RowDataPacket } from 'mysql2/promise';
-import { database } from './db.ts';
+import { claimedQuantity, database } from './db.ts';
 import { dailyAvailability, seasonAvailability, type CategoryAvailability, type DayInventory, type SeasonProduct } from './inventory.ts';
 import { eligibleSeasonDates, type AdmissionDay } from './schedule.ts';
 
@@ -30,12 +30,7 @@ export async function readCatalog(now = new Date()): Promise<Catalog | null> {
     const [inventory] = await connection.execute<InventoryRow[]>(`
       SELECT inventory.match_day_id AS matchDayId, inventory.category, capacity, printed_reserved AS printedReserved,
         daily_price_paise AS pricePaise, daily_sales_open AS salesOpen,
-        (
-          SELECT COALESCE(SUM(ch.quantity), 0)
-          FROM checkout_hold_days AS hd JOIN checkout_holds AS ch ON ch.id = hd.hold_id
-          WHERE hd.match_day_id = inventory.match_day_id
-            AND ch.category = inventory.category AND ch.expires_at > UTC_TIMESTAMP(3)
-        ) AS heldQuantity
+        ${claimedQuantity('inventory.match_day_id', 'inventory.category')} AS heldQuantity
       FROM match_day_inventory AS inventory JOIN match_days ON match_days.id = inventory.match_day_id
       WHERE match_days.tournament_id = ? AND match_days.status = 'PUBLISHED'
     `, [tournament.id]);

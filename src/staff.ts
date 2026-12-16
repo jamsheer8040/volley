@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
+import { allowAttempt } from './attempt-limit.ts';
 import { database } from './db.ts';
 
 type StaffRole = 'ADMIN' | 'SCANNER';
@@ -27,30 +28,7 @@ function sessionToken(request: Request) {
   return request.headers.get('cookie')?.match(/(?:^|;\s*)courtside_staff=([a-f0-9]{64})(?:;|$)/)?.[1];
 }
 
-export async function allowLoginAttempt(email: string) {
-  const key = digest(email);
-  const connection = await database().getConnection();
-  try {
-    await connection.beginTransaction();
-    await connection.execute(`
-      INSERT INTO staff_login_limits (identity_hash, attempt_count, expires_at)
-      VALUES (?, 1, UTC_TIMESTAMP() + INTERVAL 15 MINUTE)
-      ON DUPLICATE KEY UPDATE
-        attempt_count = IF(expires_at <= UTC_TIMESTAMP(), 1, LEAST(attempt_count + 1, 11)),
-        expires_at = IF(expires_at <= UTC_TIMESTAMP(), UTC_TIMESTAMP() + INTERVAL 15 MINUTE, expires_at)
-    `, [key]);
-    const [[row]] = await connection.execute<(RowDataPacket & { attempt_count: number })[]>(
-      'SELECT attempt_count FROM staff_login_limits WHERE identity_hash = ?', [key],
-    );
-    await connection.commit();
-    return row.attempt_count <= 10;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-}
+export const allowLoginAttempt = (email: string) => allowAttempt(email, 10);
 
 export async function createSession(staffId: number) {
   const token = randomBytes(32).toString('hex');

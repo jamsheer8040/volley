@@ -6,7 +6,7 @@ Backend foundation and public ticket selection preview for the Volleyball Tourna
 
 Requires Node.js 24 and MySQL 8. Use an existing development database or start the included local MySQL service with `docker compose up -d mysql`.
 
-1. Copy `.env.example` to `.env.local`. Set the database connection and application origin for your local environment.
+1. Copy `.env.example` to `.env.local`. Set the database connection and application origin for your local environment. Set `APP_SECRET` to at least 32 random characters. It creates the private booking links, so changing it later breaks links already sent.
 2. Run `npm ci` and `npm run db:migrate`.
 3. Use `npm run staff:create -- email@example.com ADMIN` to create the first administrator. Pass a 12–128 character password on stdin from a secure prompt or password manager. Use `SCANNER` for gate staff.
 4. Run `npm run dev` and check `http://localhost:3000/api/health`.
@@ -28,7 +28,7 @@ Requires Node.js 24 and MySQL 8. Use an existing development database or start t
 | `GET /api/admin/inventory` | Read daily inventory and season prices |
 | `PUT /api/admin/inventory` | Set category prices, printed allocations and sales status |
 | `GET /api/catalog` | Read public prices and availability for eligible match days |
-| `POST /api/checkout/holds` | Create or retry a temporary reservation in a test environment |
+| `POST /api/checkout/holds` | Create or retry a booking with a temporary reservation in a test environment |
 
 Open `/admin` to sign in as an admin, create the tournament, add or publish
 match days, and manage daily and season pass inventory. Set `APP_ORIGIN` to
@@ -40,14 +40,14 @@ For a daily inventory update, send `type: "daily"`, `date`, `category`, `capacit
 or VIP. Configure capacity for each covered day before opening a season
 category. The public page reads MySQL when `DATABASE_URL` is configured.
 Without it, the public page opens in sample mode. The catalog subtracts
-active holds from online inventory.
+active holds and paid bookings from online inventory.
 
 The test-only checkout endpoint requires `CHECKOUT_HOLDS_ENABLED=true`. Send
-a UUID v4 `id` as the retry key, `type`, `category`, `quantity` (1–99), and
-`date` for daily reservations. Reuse the same ID for a retry of the same
+a UUID v4 `id` as the retry key, `type`, `category`, `quantity` (1–99), the
+required `guest` details, and `date` for daily reservations. Reuse the same ID for a retry of the same
 selection. Expired holds are ignored for capacity and a new attempt needs a
 new ID. Leave the endpoint disabled on public deployments until guest
-checkout abuse controls and payment reconciliation are integrated. With live
+payment reconciliation is integrated. With live
 inventory, `APP_ORIGIN` and the flag configured, the ticket review lets a guest
 enter sample contact details, confirm email, accept the test ticket policy,
 and reserve without payment. The API checks the price and covered dates
@@ -55,7 +55,16 @@ shown in review against the current catalog before it creates a hold. It
 stores the policy version and acceptance time on the same transaction as
 the hold. With the flag off, the review remains a preview.
 
+Each reservation creates a booking with a reference such as `SV23456789` and a
+private page at `/booking/<token>`. Only the token opens that page. Support
+staff can use the reference, which grants no access. Unpaid bookings expire with
+their reservation, and paid bookings keep their places.
+
+Checkout allows 10 attempts per email or mobile number and 100 per network
+address every 15 minutes. The address is the last entry in
+`X-Forwarded-For`, so production needs exactly one trusted proxy that sets it.
+
 Send mutations from the origin configured in `APP_ORIGIN`. Non-browser clients must include that exact `Origin` header and preserve the session cookie. Dates use YYYY-MM-DD and gate times use local HH:mm or HH:mm:ss. The match-day endpoint creates dates only. Rescheduling, ticketing, payments and gate redemption are subsequent phases.
 
-Run `npm test`, `npm run typecheck` and `npm run build` to verify the foundation. Open http://localhost:3000 for the public booking preview. The event details and prices in the preview are sample data. Running the preview does not require MySQL.
+Run `npm test`, `npm run typecheck` and `npm run build` to verify the app. Database tests run when `TEST_DATABASE_URL` names a separate database ending in `_test`. Every table in it is dropped on each run. Open http://localhost:3000 for the public booking preview. The event details and prices in the preview are sample data. Running the preview does not require MySQL.
 
