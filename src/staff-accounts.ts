@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { recordAudit } from './audit.ts';
-import { readableAlphabet } from './reference.ts';
+import { readableAlphabet } from './booking-keys.ts';
 import { database, inTransaction } from './db.ts';
 import { hashPassword } from './password.ts';
 import { isAdmin, type StaffRole } from './staff.ts';

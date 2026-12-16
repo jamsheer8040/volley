@@ -117,3 +117,4 @@
 .table-scroll :is(th, td) { border-bottom: 1px solid var(--line); padding: 9px 12px 9px 0; text-align: left; white-space: nowrap; }
 .table-scroll thead th { color: var(--muted); font-weight: 400; }
 .admin-cols { align-items: end; }
+.admin-shell .send-whatsapp { display: inline-block; background: #14713f; border-radius: 9px; color: #fff; font-weight: 800; padding: 13px 18px; text-decoration: none; }

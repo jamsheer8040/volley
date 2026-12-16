@@ -4,6 +4,8 @@ import { notFound } from 'next/navigation';
 import { razorpayReady } from '../../../src/razorpay.ts';
 import { testPaymentsEnabled } from '../../../src/test-payments.ts';
 import { readTickets } from '../../../src/tickets.ts';
+import { readPaymentSettings } from '../../../src/payment-settings.ts';
+import OrderPanel from './order-panel';
 import PaymentPanel from './payment-panel';
 import { readBooking, type BookingStatus } from '../../../src/bookings.ts';
 
@@ -32,19 +34,23 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
       ? 'Payment received. Your ticket could not be issued because a match day on this booking is no longer available. Please contact the organizer with your booking reference.'
       : statuses[booking.status].text;
   const pending = booking.status === 'PENDING_PAYMENT';
+  const order = booking.channel === 'WHATSAPP' && (pending || booking.status === 'EXPIRED');
   const online = booking.channel === 'ONLINE';
   const canSimulate = pending && online && testPaymentsEnabled();
   const set = booking.status === 'PAID' ? await readTickets(token) : null;
   const tickets = await Promise.all((set?.tickets ?? []).map(async (ticket) => ({
     ...ticket, image: await QRCode.toDataURL(ticket.qr, { errorCorrectionLevel: 'M', margin: 4, width: 480 }),
   })));
-  const until = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: booking.timeZone, timeZoneName: 'short' });
+  const until = new Intl.DateTimeFormat('en-IN', {
+    ...(order ? { day: 'numeric', month: 'short' } as const : {}), hour: 'numeric', minute: '2-digit', timeZone: booking.timeZone, timeZoneName: 'short',
+  });
   return (
     <main className="page booking-page">
       <a className="wordmark" href="/" aria-label="Volley home">VOLLEY<span>.</span></a>
       <h1>{title}</h1>
       <p>{text}</p>
       {booking.status === 'PENDING_PAYMENT' && <p>Held until <strong>{until.format(new Date(booking.expiresAt))}</strong>.</p>}
+      {order && <OrderPanel booking={booking} settings={await readPaymentSettings()} />}
       {pending && online && !razorpayReady() && !canSimulate && <p>Online payment is not open yet.</p>}
       {(canSimulate || (online && razorpayReady() && (pending || (booking.status === 'EXPIRED' && booking.orderId)))) && (
         <PaymentPanel token={token} canPay={pending && razorpayReady()} canSimulate={canSimulate}

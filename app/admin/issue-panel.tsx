@@ -35,7 +35,7 @@ export default function IssuePanel({ busy, run, onIssued }: Omit<PanelProps, 'se
     if (!open) return;
     const form = new FormData(event.currentTarget);
     const sale = {
-      type, category, quantity, date: type === 'daily' ? day.date : null, payment: paymentFrom(form), order: form.get('order'),
+      type, category, quantity, date: type === 'daily' ? day.date : null, payment: paymentFrom(form),
       guest: {
         name: form.get('name'), mobile: form.get('mobile'), email: form.get('email'), expectedPricePaise: offer.pricePaise,
         expectedDates: type === 'daily' ? [day.date] : days.map((item) => item.date),
@@ -58,14 +58,13 @@ export default function IssuePanel({ busy, run, onIssued }: Omit<PanelProps, 'se
   return (
     <section className="admin-card">
       <h2>Issue tickets</h2>
-      <p>Use this for WhatsApp orders and for anyone who paid the organizer directly. Your account is saved with every ticket you issue.</p>
+      <p>Use this when a customer asks you for tickets and pays by cash, UPI or bank transfer. For an order from the website, open its draft in Bookings instead. Your account is saved with every ticket you issue.</p>
       {catalog && !days.length && <p>No match days are on sale.</p>}
       {days.length > 0 && <form className="admin-form" onSubmit={issue}><fieldset disabled={busy}>
         <div className="admin-cols">
           <label>Customer name<input name="name" maxLength={120} required autoComplete="off" /></label>
-          <label>WhatsApp number<input name="mobile" type="tel" maxLength={30} required autoComplete="off" /></label>
+          <label>Mobile number (WhatsApp)<input name="mobile" type="tel" maxLength={30} required autoComplete="off" /></label>
           <label>Email (optional)<input name="email" type="email" maxLength={254} autoComplete="off" /></label>
-          <label>Order reference from WhatsApp (optional)<input name="order" maxLength={12} placeholder="SV…" autoComplete="off" /></label>
         </div>
         <div className="admin-cols">
           <label>Ticket type<select value={type} onChange={(event) => setType(event.target.value as typeof type)}>
@@ -79,8 +78,8 @@ export default function IssuePanel({ busy, run, onIssued }: Omit<PanelProps, 'se
         </div>
         <p role="status">{open ? <>{offer.remaining} left · Total to receive <strong>{money.format(total / 100)}</strong></> : offer?.status ?? 'Sales Closed'}</p>
         <PaymentFields totalPaise={total} />
-        <p>Check that the money arrived in your own bank or UPI app before you issue tickets.</p>
-        <button type="submit" disabled={!open}>{busy ? 'Issuing…' : 'Issue tickets'}</button>
+        <p>Issue tickets only after you have the cash or see the money in your own bank or UPI app.</p>
+        <button type="submit" disabled={!open}>{busy ? 'Issuing…' : 'Payment received, issue tickets'}</button>
       </fieldset></form>}
     </section>
   );

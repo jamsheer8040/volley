@@ -4,9 +4,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { checkoutPolicy } from '../src/guest-checkout.ts';
 import type { Category } from '../src/inventory.ts';
 
-type Hold = { reference: string; token: string; expiresAt: string; totalPaise: number };
+type Hold = { channel: string; reference: string; token: string; expiresAt: string; totalPaise: number };
 type Props = {
   enabled: boolean;
+  byWhatsapp: boolean;
   testMode: boolean;
   type: 'daily' | 'season';
   category?: Category;
@@ -23,7 +24,7 @@ const expiryTime = new Intl.DateTimeFormat('en-IN', {
 });
 
 export default function CheckoutReview({
-  enabled, testMode, type, category, quantity, unitPricePaise, coveredDates, displayDates, onHoldChange,
+  enabled, byWhatsapp, testMode, type, category, quantity, unitPricePaise, coveredDates, displayDates, onHoldChange,
 }: Props) {
   const attempt = useRef<{ id: string; request: string } | null>(null);
   const submitting = useRef(false);
@@ -72,6 +73,8 @@ export default function CheckoutReview({
       }
       setHold(response.hold);
       onHoldChange(true);
+      // The order still has to be sent, so take the customer straight to that step.
+      if (response.hold.channel === 'WHATSAPP') window.location.assign('/booking/' + response.hold.token);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Unable to reserve these tickets. Please try again.');
     } finally {
@@ -92,12 +95,13 @@ export default function CheckoutReview({
           <div className="checkout-result" role="status">
             {expired ? <><strong>Reservation expired</strong><p>Refresh availability to make a new selection.</p><a className="nav-book" href="/">Refresh availability</a></>
               : <><strong>Tickets held until {expiryTime.format(new Date(hold.expiresAt))}</strong>
-                <p className="checkout-reference">Booking reference <strong>{hold.reference}</strong></p><p>No payment has been taken yet. Continue to your booking page to pay.</p>
+                <p className="checkout-reference">Booking reference <strong>{hold.reference}</strong></p><p>No payment has been taken yet. {hold.channel === 'WHATSAPP' ? 'Continue to send your order and pay.' : 'Continue to your booking page to pay.'}</p>
                 <a className="nav-book" href={`/booking/${hold.token}`}>Continue</a></>}
           </div>
         ) : (
           <form className="checkout-fields" onSubmit={reserve}>
             {testMode && <p>Test checkout. Use sample contact details.</p>}
+            {byWhatsapp && <p>You send the order to the organizer on WhatsApp and pay them directly.</p>}
             <fieldset disabled={busy}>
               <label>Full name<input name="name" autoComplete="name" maxLength={120} required /></label>
               <label>Mobile number<input name="mobile" type="tel" autoComplete="tel" maxLength={30} required /></label>
@@ -106,7 +110,7 @@ export default function CheckoutReview({
               <details><summary>Ticket terms and no-refund policy</summary><p>{checkoutPolicy.text}</p></details>
               <label className="checkout-consent"><input name="acceptPolicy" type="checkbox" required /> I accept the ticket terms and no-refund policy.</label>
               {error && <p className="checkout-error" role="alert">{error}</p>}
-              <button className="checkout" type="submit">{busy ? 'Reserving…' : 'Reserve tickets'}</button>
+              <button className="checkout" type="submit">{busy ? 'Reserving…' : byWhatsapp ? 'Place order' : 'Reserve tickets'}</button>
             </fieldset>
           </form>
         )}

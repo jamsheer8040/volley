@@ -354,4 +354,3 @@ html[data-theme="warm"] dialog::backdrop { background: #21140280; }
 .booking-page .order-steps a.checkout { margin-top: 0; }
 .upi-id strong { font-size: 18px; overflow-wrap: anywhere; user-select: all; }
 .upi-id span { display: block; color: var(--muted); }
-.checkout-result p a { color: var(--deep-blue); font-weight: 700; text-decoration: underline; }

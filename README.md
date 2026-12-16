@@ -86,17 +86,22 @@ manual codes, so changing it invalidates every issued ticket.
 **Payment settings** in `/admin` chooses how new bookings are paid:
 
 - **Online payment** uses Razorpay as described above.
-- **WhatsApp orders** opens WhatsApp with the order details, up to 10 tickets, and an order reference. The
-  customer must press send. The page then shows the UPI ID and a UPI payment QR code when an ID is set.
-  Nothing is saved on the server and no seats are held until staff issue the tickets.
+- **WhatsApp orders** saves the order as a draft for staff and gives the customer a button that opens WhatsApp with the order
+  details. The customer must press send. The order is in `/admin` either way. The page also shows the UPI ID
+  and a UPI payment QR code when an ID is set.
 
-Staff confirm the money and enter the details in **Issue tickets**, for WhatsApp orders and for anyone who paid the
-organizer directly. The order reference is optional. When given, it becomes the booking reference, so one order
-cannot be issued twice. The amount must match the price exactly. UPI needs the 12-digit reference (UTR) and a bank
+A WhatsApp order holds its places for 6 hours, is limited to 10 tickets, and each mobile number can have one
+unpaid order. Changing the setting does not change bookings already made. An expired order can still be issued
+while enough places are left.
+
+Drafts come first in the **Bookings** list. Staff confirm the money and issue tickets from the draft, then send them
+with **Send tickets on WhatsApp**, which opens a chat with the customer. They use **Issue tickets** for someone who paid the
+organizer directly without using the website. The amount must match the price exactly. UPI needs the 12-digit reference (UTR) and a bank
 transfer needs its UTR. The database refuses a reference that another live sale already uses, so one payment
 covers one booking. Manual sales follow the same prices, capacity and open or closed sales as the website.
 
-An `ISSUER` account sees tickets issued by staff only. It can issue tickets and get their link. Only an admin can cancel issued tickets. Cancelling stops every ticket in the booking, puts
+An `ISSUER` account sees WhatsApp orders and tickets issued by staff only. It can issue tickets, get their link and
+release unpaid orders. Only an admin can cancel issued tickets. Cancelling stops every ticket in the booking, puts
 the places back on sale, and is refused once a ticket was used. Money is returned outside the app.
 
 Each payment stores who confirmed it. **Staff accounts** shows totals per person, and the CSV lists who issued each booking.
@@ -146,7 +151,7 @@ pretend that today is a match day.
 ## Office tools
 
 **Bookings** in `/admin` searches by reference, ticket number, name,
-email or mobile, and can list only the payment problems still to settle.
+email or mobile, and can list only the WhatsApp order drafts or the payment problems still to settle.
 
 | Action | What it does |
 |---|---|

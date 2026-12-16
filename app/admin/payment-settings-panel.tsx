@@ -27,7 +27,7 @@ export default function PaymentSettingsPanel({ busy, run, setNotice }: PanelProp
   return (
     <section className="admin-card">
       <h2>Payment settings</h2>
-      <p>Now in use: <strong>{settings.mode === 'ONLINE' ? 'online payment' : 'WhatsApp orders'}</strong>. Staff can issue tickets in both modes.</p>
+      <p>Now in use: <strong>{settings.mode === 'ONLINE' ? 'online payment' : 'WhatsApp orders'}</strong>. A change applies to new bookings only. Staff can issue tickets in both modes.</p>
       <form className="admin-form" onSubmit={(event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
@@ -39,7 +39,7 @@ export default function PaymentSettingsPanel({ busy, run, setNotice }: PanelProp
       }}><fieldset disabled={busy}>
         <label className="admin-check"><input type="radio" name="mode" checked={mode === 'ONLINE'} onChange={() => setMode('ONLINE')} /> Online payment: customers pay through Razorpay and get tickets automatically</label>
         {mode === 'ONLINE' && !loaded.onlineReady && <p className="admin-error">Razorpay is not connected yet, so customers cannot pay online.</p>}
-        <label className="admin-check"><input type="radio" name="mode" checked={mode === 'WHATSAPP'} onChange={() => setMode('WHATSAPP')} /> WhatsApp orders: customers send their order on WhatsApp, and staff issue the tickets after checking the payment. Orders are not saved here and seats are not held</label>
+        <label className="admin-check"><input type="radio" name="mode" checked={mode === 'WHATSAPP'} onChange={() => setMode('WHATSAPP')} /> WhatsApp orders: customers send the order on WhatsApp and staff issue the tickets</label>
         <div className="admin-cols">
           <label>WhatsApp number for orders<input name="whatsapp" type="tel" maxLength={30} required={mode === 'WHATSAPP'} defaultValue={settings.whatsapp ? '+' + settings.whatsapp : ''} /></label>
           <label>UPI ID (optional)<input name="upiId" maxLength={100} placeholder="name@bank" autoComplete="off" defaultValue={settings.upiId ?? ''} /></label>

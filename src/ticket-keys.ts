@@ -1,6 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { hasAppSecret, tokenHash } from './booking-keys.ts';
-import { readableAlphabet } from './reference.ts';
+import { hasAppSecret, readableAlphabet, tokenHash } from './booking-keys.ts';
 
 // Like booking links, ticket secrets are derived so the same PDF can be made again without storing them.
 function derive(purpose: string, value: string) {

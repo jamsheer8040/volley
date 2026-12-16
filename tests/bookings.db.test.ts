@@ -27,8 +27,7 @@ import { checkoutPolicy, type GuestCheckout } from '../src/guest-checkout.ts';
 import { GET as settingsRoute, PUT as settingsChange } from '../app/api/admin/payment-settings/route.ts';
 import { GET as salesRoute, POST as sellRoute } from '../app/api/admin/sales/route.ts';
 import { POST as gateRoute } from '../app/api/gate/route.ts';
-import { cancelSale, parseManualPayment, salesByStaff, sellTickets, type ManualPayment } from '../src/manual-sales.ts';
-import { newReference } from '../src/reference.ts';
+import { cancelSale, issueOrder, parseManualPayment, releaseOrder, salesByStaff, sellTickets, type ManualPayment } from '../src/manual-sales.ts';
 import { parsePaymentSettings, readPaymentSettings, savePaymentSettings } from '../src/payment-settings.ts';
 
 // Needs its own database. Every table in it is dropped on each run.
@@ -540,22 +539,57 @@ async function sell(staffId: number, request = daily(), payment = received(50000
   return result.reference!;
 }
 
-test('WhatsApp mode saves nothing until staff issue, and one order reference issues tickets once', { skip }, async () => {
+test('a WhatsApp order holds its places for hours and gets tickets only when staff confirm the money', { skip }, async () => {
   await whatsappMode();
-  const refused = await createHold(daily(), guest());
-  assert.equal(refused.status, 409);
-  const [[{ holds }]] = await database().query<any[]>('SELECT COUNT(*) AS holds FROM checkout_holds');
-  assert.deepEqual([holds, await vipLeft()], [0, [10, 10]]);
-  const order = newReference();
-  assert.match(order, /^SV[2-9A-HJKMNP-Z]{8}$/);
-  const results = await Promise.all([1, 2].map((staffId) => sellTickets(staffId, daily(), guest(), received(50000), order)));
-  assert.deepEqual(results.map(({ status }) => status).sort(), [201, 409]);
-  const [ticket] = (await readTickets((await ticketLink(1, order)).link!.split('/').pop()!))!.tickets;
-  assert.equal(ticket.number, order + '-01');
-  assert.equal((await cancelSale(1, order, 'Wrong day')).status, 200);
-  assert.equal((await sellTickets(1, daily(), guest(), received(50000), order)).status, 409);
-  await sell(1);
-  assert.deepEqual(await vipLeft(), [9, 10]);
+  const order = await reserve(daily(2));
+  assert.equal(order.channel, 'WHATSAPP');
+  await sell(1, daily(1), received(50000), guest({ mobile: '+919876500002' }));
+  assert.deepEqual((await findBookings('', 'all')).bookings.map(({ reference }) => reference)[0], order.reference);
+  const minutes = (Date.parse(order.expiresAt) - Date.now()) / 60_000;
+  assert.ok(minutes > 359 && minutes < 361, String(minutes));
+  assert.equal(await simulatePayment(order.token), false);
+  assert.equal((await startPayment(order.token)).status, 404);
+  assert.equal(await readTickets(order.token), null);
+  assert.equal((await issueOrder(1, order.reference, received(99900))).status, 409);
+  assert.equal((await readBooking(order.token))!.status, 'PENDING_PAYMENT');
+  assert.equal((await issueOrder(1, order.reference, upi('412345678901', 100000))).status, 200);
+  assert.equal((await issueOrder(1, order.reference, received(100000))).status, 409);
+  assert.equal((await readTickets(order.token))!.tickets.length, 2);
+  const booking = (await readOfficeBooking(order.reference))!;
+  assert.deepEqual([booking.payments.length, booking.payments[0].recordedBy, booking.payments[0].bankReference, booking.payments[0].method], [1, 'a@example.test', '412345678901', 'upi']);
+  assert.equal((await scan((await readTickets(order.token))!.tickets[0].qr)).result, 'ALLOWED');
+});
+
+test('WhatsApp orders are limited to 10 tickets and one unpaid order per mobile number', { skip }, async () => {
+  await database().query('UPDATE match_day_inventory SET capacity = 50');
+  try {
+    await whatsappMode();
+    assert.equal((await createHold(daily(11), guest())).status, 409);
+    const both = await Promise.all([createHold(daily(), guest({ mobile: '+919876501234' })), createHold(daily(), guest({ mobile: '09876501234' }))]);
+    assert.deepEqual(both.map(({ status }) => status).sort(), [201, 409]);
+    await reserve(daily(), guest({ mobile: '+919876500000' }));
+    const open = (await findBookings('9876501234', 'orders')).bookings;
+    assert.equal(open.length, 1);
+    assert.equal((await releaseOrder(1, open[0].reference, 'Changed their mind')).status, 200);
+    assert.equal((await issueOrder(1, open[0].reference, received(50000))).status, 409);
+    await reserve(daily(), guest({ mobile: '9876501234' }));
+    await sell(1, daily(12));
+  } finally { await database().query('UPDATE match_day_inventory SET capacity = 15'); }
+});
+
+test('an expired order can be issued only while its places are free, and changing the mode keeps open orders', { skip }, async () => {
+  await whatsappMode();
+  const late = await reserve(daily(4));
+  const other = await reserve(daily(4), guest({ mobile: '+919876500001' }));
+  await expire(late.id);
+  await expire(other.id);
+  await savePaymentSettings(1, { mode: 'ONLINE', whatsapp: null, upiId: null, upiName: null });
+  assert.equal((await reserve(daily())).channel, 'ONLINE');
+  assert.equal((await issueOrder(1, late.reference, received(200000))).status, 200);
+  await sell(1, daily(3));
+  assert.deepEqual(await vipLeft(), [2, 10]);
+  const refused = await issueOrder(1, other.reference, received(200000));
+  assert.deepEqual([refused.status, (await readOfficeBooking(other.reference))!.payments.length], [409, 0]);
 });
 
 test('one payment reference cannot be used for two sales, and a refused sale leaves nothing behind', { skip }, async () => {
@@ -609,12 +643,12 @@ test('cancelling a manual sale stops its tickets, frees the places and the payme
   assert.equal((await cancelSale(1, online.reference, 'Not manual')).status, 409);
 });
 
-test('ticket issuers see and make manual sales only', { skip }, async () => {
+test('ticket issuers handle manual orders only', { skip }, async () => {
   const issuer = await issuerAccount();
   const online = await reserve(daily());
   await simulatePayment(online.token);
   await whatsappMode();
-  const order = { reference: await sell(1) };
+  const order = await reserve(daily());
   const act = async (staffId: number, reference: string, body: object) =>
     (await bookingAction(await asStaff(staffId, body), { params: Promise.resolve({ reference }) })).status;
 
@@ -622,14 +656,14 @@ test('ticket issuers see and make manual sales only', { skip }, async () => {
   assert.deepEqual(listed.bookings.map(({ reference }: { reference: string }) => reference), [order.reference]);
   assert.equal((await bookingRoute(await asStaff(issuer), { params: Promise.resolve({ reference: online.reference }) })).status, 404);
   assert.equal(await act(issuer, online.reference, { action: 'link' }), 404);
-  assert.equal(await act(2, order.reference, { action: 'link' }), 403);
+  assert.equal(await act(2, order.reference, { action: 'issue', method: 'cash', amountPaise: 50000 }), 403);
+  assert.equal(await act(issuer, order.reference, { action: 'issue', method: 'cash', amountPaise: 50000 }), 200);
   assert.equal(await act(issuer, order.reference, { action: 'link' }), 200);
   for (const action of ['cancel', 'block', 'unblock', 'settle', 'check']) assert.equal(await act(issuer, order.reference, { action, ticket: 1, reason: 'Not allowed' }), 403, action);
 
   const id = randomUUID();
   const body = { id, type: 'daily', category: 'VIP', quantity: 1, date: dates[0], payment: { method: 'cash', amountPaise: 50000 },
     guest: { name: 'Walk In', mobile: '9876501234', expectedPricePaise: 50000, expectedDates: [dates[0]] } };
-  assert.equal((await sellRoute(await asStaff(issuer, { ...body, order: 'SV12' }))).status, 400);
   const sold = await sellRoute(await asStaff(issuer, body));
   assert.equal(sold.status, 201);
   const { reference } = await sold.json();
