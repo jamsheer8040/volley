@@ -91,6 +91,19 @@ other address and with live Razorpay keys.
 Customers download their PDF from `GET /api/bookings/<token>/tickets`. PDF text
 supports Latin letters only. A name in another script is left off the ticket.
 
+## Testing on phones
+
+Keep `npm run dev` running and start `npm run phone` in a second terminal. It prints
+an address such as `https://192.168.1.5:3443` and a QR code for phones on the same
+Wi-Fi. Accept the certificate warning, because the certificate is made on this
+computer. The address changes when the computer's Wi-Fi address changes. Give
+another address with `npm run phone -- <address>`.
+
+It passes requests to the app on `localhost`, so simulated payments and the scanner
+work as they do on the computer. Links copied from `/admin` still start with
+`http://localhost:3000` and do not open on a phone. Use it only on a trusted network.
+Windows needs an inbound firewall rule for TCP port 3443, limited to the local subnet.
+
 ## Gate scanner
 
 Staff sign in at `/scan` with a `SCANNER` or `ADMIN` account. The camera needs
