@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { after, before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { POST as webhook } from '../app/api/payments/razorpay/webhook/route.ts';
 import { allowAttempt } from '../src/attempt-limit.ts';
 import { readBooking } from '../src/bookings.ts';
 import { readCatalog } from '../src/catalog.ts';
 import { createHold, type HoldRequest } from '../src/checkout-holds.ts';
 import { database } from '../src/db.ts';
+import { reconcileOrder, reconcilePending, startPayment } from '../src/payments.ts';
+import { codeHash, qrHash, ticketCode, ticketQrToken } from '../src/ticket-keys.ts';
 import { checkoutPolicy, type GuestCheckout } from '../src/guest-checkout.ts';
 
 // Needs its own database. Every table in it is dropped on each run.
@@ -30,12 +33,48 @@ const vipLeft = async () => (await readCatalog())!.days.map(({ availability }) =
 const expire = (id: string) => database().execute('UPDATE checkout_holds SET expires_at = UTC_TIMESTAMP(3) - INTERVAL 1 SECOND WHERE id = ?', [id]);
 const pay = (id: string) => database().execute("UPDATE bookings SET status = 'PAID', paid_at = UTC_TIMESTAMP(3) WHERE hold_id = ?", [id]);
 
+// Stands in for Razorpay's API, so no test reaches the network.
+type FakePayment = { id: string; amount: number; currency: string; status: string; method: string; created_at: number };
+const orders = new Map<string, { amount: number; payments: FakePayment[] }>();
+let gatewayDown = false;
+const fakeRazorpay: typeof fetch = async (input, init) => {
+  const path = String(input).replace('https://api.razorpay.com/v1', '');
+  if (gatewayDown) return Response.json({}, { status: 500 });
+  if (path === '/orders') {
+    const { amount, currency } = JSON.parse(String(init?.body));
+    const id = 'order_' + randomUUID().slice(0, 14);
+    orders.set(id, { amount, payments: [] });
+    return Response.json({ id, amount, currency, status: 'created' });
+  }
+  const order = orders.get(path.split('/')[2]);
+  return order ? Response.json({ items: order.payments }) : Response.json({}, { status: 400 });
+};
+async function openOrder(token: string) {
+  const result = await startPayment(token);
+  assert.ok('order' in result && result.order, JSON.stringify(result));
+  return result.order.orderId;
+}
+function charge(orderId: string, over: Partial<FakePayment> = {}) {
+  const order = orders.get(orderId)!;
+  const payment = { id: 'pay_' + randomUUID().slice(0, 14), amount: order.amount, currency: 'INR', status: 'captured', method: 'upi', created_at: 1_800_000_000 + order.payments.length, ...over };
+  order.payments.push(payment);
+  return payment;
+}
+const ticketRows = async (id: string) => (await database().query<any[]>('SELECT * FROM tickets WHERE hold_id = ? ORDER BY sequence', [id]))[0];
+const issues = async (id: string) => (await database().query<any[]>('SELECT issue FROM payments WHERE hold_id = ? ORDER BY provider_created_at', [id]))[0].map(({ issue }) => issue);
+function notify(orderId: string, secret = 'fake-webhook') {
+  const body = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { order_id: orderId } } } });
+  return webhook(new Request('http://localhost/api', { method: 'POST', body, headers: { 'x-razorpay-signature': createHmac('sha256', secret).update(body).digest('hex') } }));
+}
+
 before(async () => {
   if (!url) return;
   const name = new URL(url).pathname.slice(1);
   if (!name.endsWith('_test')) throw new Error('TEST_DATABASE_URL must name a database ending in _test.');
   process.env.DATABASE_URL = url;
   process.env.APP_SECRET = 'test-only-secret-with-32-characters!';
+  Object.assign(process.env, { RAZORPAY_KEY_ID: 'rzp_test_fake', RAZORPAY_KEY_SECRET: 'fake', RAZORPAY_WEBHOOK_SECRET: 'fake-webhook' });
+  globalThis.fetch = fakeRazorpay;
   const connection = await database().getConnection();
   try {
     await connection.query('SET FOREIGN_KEY_CHECKS = 0');
@@ -54,7 +93,8 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!url) return;
-  await database().query('DELETE FROM bookings');
+  for (const table of ['tickets', 'payments', 'bookings']) await database().query('DELETE FROM ??', [table]);
+  orders.clear();
   await database().query('DELETE FROM checkout_holds');
 });
 after(async () => { if (url) await database().end(); });
@@ -114,4 +154,106 @@ test('attempts are refused after the limit and other keys are unaffected', { ski
   for (let attempt = 0; attempt < 4; attempt++) results.push(await allowAttempt(key, 3));
   assert.deepEqual(results, [true, true, true, false]);
   assert.equal(await allowAttempt(randomUUID(), 3), true);
+});
+
+test('a verified payment issues exactly one set of tickets, even with simultaneous notifications', { skip }, async () => {
+  const hold = await reserve(daily(3));
+  const [first, second] = await Promise.all([openOrder(hold.token), openOrder(hold.token)]);
+  assert.equal(first, second);
+  await reconcileOrder(first);
+  assert.equal((await ticketRows(hold.id)).length, 0);
+  charge(first);
+  const replies = await Promise.all(Array.from({ length: 8 }, () => notify(first)));
+  assert.ok(replies.every(({ status }) => status === 200));
+  const tickets = await ticketRows(hold.id);
+  assert.deepEqual(tickets.map(({ sequence }) => sequence), [1, 2, 3]);
+  for (const ticket of tickets) {
+    const code = ticketCode(ticket.id, ticket.code_attempt);
+    assert.match(code, /^[2-9A-HJKMNP-Z]{6}$/);
+    assert.deepEqual(codeHash(code.toLowerCase()), ticket.code_hash);
+    assert.deepEqual(qrHash(ticketQrToken(ticket.id)), ticket.qr_hash);
+  }
+  assert.equal((await readBooking(hold.token))?.status, 'PAID');
+  assert.deepEqual(await issues(hold.id), [null]);
+  assert.equal((await startPayment(hold.token)).status, 409);
+});
+
+test('forged notifications, failed payments and uncaptured payments issue nothing', { skip }, async () => {
+  const hold = await reserve(daily());
+  const orderId = await openOrder(hold.token);
+  charge(orderId, { status: 'failed' });
+  const waiting = charge(orderId, { status: 'authorized' });
+  assert.equal((await notify(orderId, 'wrong-secret')).status, 401);
+  assert.equal((await notify(orderId)).status, 200);
+  assert.equal((await readBooking(hold.token))?.status, 'PENDING_PAYMENT');
+  assert.equal((await ticketRows(hold.id)).length, 0);
+  waiting.status = 'captured';
+  await notify(orderId);
+  assert.equal((await ticketRows(hold.id)).length, 1);
+  assert.equal((await notify('order_from_elsewhere')).status, 200);
+});
+
+test('a wrong amount or currency is flagged and issues nothing', { skip }, async () => {
+  for (const over of [{ amount: 100 }, { currency: 'USD' }]) {
+    const hold = await reserve(daily());
+    const orderId = await openOrder(hold.token);
+    charge(orderId, over);
+    await reconcileOrder(orderId);
+    assert.equal((await readBooking(hold.token))?.status, 'PAYMENT_EXCEPTION');
+    assert.deepEqual(await issues(hold.id), ['AMOUNT_MISMATCH']);
+    assert.equal((await ticketRows(hold.id)).length, 0);
+  }
+});
+
+test('a second charge keeps the booking paid and is flagged', { skip }, async () => {
+  const hold = await reserve(daily(2));
+  const orderId = await openOrder(hold.token);
+  charge(orderId);
+  await reconcileOrder(orderId);
+  charge(orderId);
+  await reconcileOrder(orderId);
+  await reconcileOrder(orderId);
+  assert.equal((await readBooking(hold.token))?.status, 'PAID');
+  assert.deepEqual(await issues(hold.id), [null, 'EXTRA_CHARGE']);
+  assert.equal((await ticketRows(hold.id)).length, 2);
+});
+
+test('a late payment gets tickets only while places and dates are still available', { skip }, async () => {
+  const free = await reserve(daily(4));
+  const freeOrder = await openOrder(free.token);
+  await expire(free.id);
+  assert.equal((await startPayment(free.token)).status, 409);
+  charge(freeOrder);
+  await reconcileOrder(freeOrder);
+  assert.equal((await ticketRows(free.id)).length, 4);
+
+  const late = await reserve(daily(6));
+  const lateOrder = await openOrder(late.token);
+  await expire(late.id);
+  await reserve(daily(1));
+  charge(lateOrder);
+  await reconcileOrder(lateOrder);
+  const sold = await readBooking(late.token);
+  assert.deepEqual([sold?.status, sold?.issue], ['PAYMENT_EXCEPTION', 'SOLD_OUT']);
+  assert.equal((await ticketRows(late.id)).length, 0);
+
+  const cancelled = await reserve(daily(1));
+  const cancelledOrder = await openOrder(cancelled.token);
+  await expire(cancelled.id);
+  charge(cancelledOrder);
+  await database().query("UPDATE match_days SET status = 'CANCELLED' WHERE id = 1");
+  try { await reconcileOrder(cancelledOrder); }
+  finally { await database().query("UPDATE match_days SET status = 'PUBLISHED' WHERE id = 1"); }
+  assert.equal((await readBooking(cancelled.token))?.issue, 'DATE_PASSED');
+});
+
+test('an outage asks Razorpay to resend, and the scheduled check finds missed payments', { skip }, async () => {
+  const hold = await reserve(daily());
+  const orderId = await openOrder(hold.token);
+  charge(orderId);
+  gatewayDown = true;
+  try { assert.equal((await notify(orderId)).status, 500); } finally { gatewayDown = false; }
+  assert.equal((await ticketRows(hold.id)).length, 0);
+  assert.deepEqual(await reconcilePending(), { checked: 1, failed: 0 });
+  assert.equal((await ticketRows(hold.id)).length, 1);
 });

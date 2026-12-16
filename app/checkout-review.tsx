@@ -91,8 +91,8 @@ export default function CheckoutReview({
           <div className="checkout-result" role="status">
             {expired ? <><strong>Reservation expired</strong><p>Refresh availability to make a new selection.</p><a className="nav-book" href="/">Refresh availability</a></>
               : <><strong>Tickets held until {expiryTime.format(new Date(hold.expiresAt))}</strong>
-                <p className="checkout-reference">Booking reference <strong>{hold.reference}</strong></p><p>Test reservation only. No payment was taken and no ticket was issued.</p>
-                <a className="nav-book" href={`/booking/${hold.token}`}>View booking</a></>}
+                <p className="checkout-reference">Booking reference <strong>{hold.reference}</strong></p><p>No payment has been taken yet. Continue to your booking page to pay.</p>
+                <a className="nav-book" href={`/booking/${hold.token}`}>Continue</a></>}
           </div>
         ) : (
           <form className="checkout-fields" onSubmit={reserve}>

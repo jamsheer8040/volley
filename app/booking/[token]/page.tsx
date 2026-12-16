@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { razorpayReady } from '../../../src/razorpay.ts';
+import PaymentPanel from './payment-panel';
 import { readBooking, type BookingStatus } from '../../../src/bookings.ts';
 
 export const dynamic = 'force-dynamic';
@@ -10,7 +12,7 @@ const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR
 const day = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const statuses: Record<BookingStatus, { title: string; text: string }> = {
   PENDING_PAYMENT: { title: 'Waiting for payment', text: 'Your tickets are reserved but not issued yet.' },
-  PAID: { title: 'Booking confirmed', text: 'Your payment was received.' },
+  PAID: { title: 'Booking confirmed', text: 'Your payment was received and your tickets are issued.' },
   PAYMENT_EXCEPTION: { title: 'Payment needs attention', text: 'Your ticket could not be issued. Please contact the organizer with your booking reference.' },
   EXPIRED: { title: 'Reservation expired', text: 'These tickets were released. Please make a new booking.' },
 };
@@ -19,7 +21,13 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
   const { token } = await params;
   const booking = process.env.DATABASE_URL ? await readBooking(token) : null;
   if (!booking) notFound();
-  const { title, text } = statuses[booking.status];
+  const { title } = statuses[booking.status];
+  const text = booking.status === 'PAYMENT_EXCEPTION' && booking.issue === 'SOLD_OUT'
+    ? 'Payment received. Your ticket could not be issued because this category sold out. Please contact the organizer with your booking reference.'
+    : booking.status === 'PAYMENT_EXCEPTION' && booking.issue === 'DATE_PASSED'
+      ? 'Payment received. Your ticket could not be issued because a match day on this booking is no longer available. Please contact the organizer with your booking reference.'
+      : statuses[booking.status].text;
+  const pending = booking.status === 'PENDING_PAYMENT';
   const until = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: booking.timeZone, timeZoneName: 'short' });
   return (
     <main className="page booking-page">
@@ -27,6 +35,10 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
       <h1>{title}</h1>
       <p>{text}</p>
       {booking.status === 'PENDING_PAYMENT' && <p>Held until <strong>{until.format(new Date(booking.expiresAt))}</strong>.</p>}
+      {pending && !razorpayReady() && <p>Online payment is not open yet.</p>}
+      {razorpayReady() && (pending || (booking.status === 'EXPIRED' && booking.orderId)) && (
+        <PaymentPanel token={token} canPay={pending} started={Boolean(booking.orderId)} event={booking.tournament} />
+      )}
       <dl>
         <div><dt>Booking reference</dt><dd><strong>{booking.reference}</strong></dd></div>
         <div><dt>Event</dt><dd>{booking.tournament}<br />{booking.venue}</dd></div>

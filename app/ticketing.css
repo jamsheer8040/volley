@@ -338,3 +338,5 @@ html[data-theme="warm"] dialog::backdrop { background: #21140280; }
 .booking-page dl > div { display: grid; grid-template-columns: 130px minmax(0,1fr); gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--line); }
 .booking-page dt { color: var(--muted); }
 .booking-page dd { margin: 0; overflow-wrap: anywhere; }
+.payment-panel { display: grid; justify-items: start; gap: 10px; margin: 20px 0; }
+.payment-panel p:empty { display: none; }

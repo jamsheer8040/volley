@@ -1,10 +1,10 @@
 import { createHash, createHmac, randomInt } from 'node:crypto';
 
 // Leaves out characters that are easy to misread: O, 0, I, 1 and L.
-const alphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+export const readableAlphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 
 export function newReference() {
-  return 'SV' + Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('');
+  return 'SV' + Array.from({ length: 8 }, () => readableAlphabet[randomInt(readableAlphabet.length)]).join('');
 }
 
 export function hasAppSecret() {

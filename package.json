@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --env-file-if-exists=.env.local --test tests/*.test.ts",
     "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
+    "payments:reconcile": "node --env-file-if-exists=.env.local scripts/reconcile-payments.mjs",
     "staff:create": "node --env-file-if-exists=.env.local scripts/create-staff.mjs"
   },
   "dependencies": {

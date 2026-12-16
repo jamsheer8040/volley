@@ -9,6 +9,7 @@ export type Booking = {
   reference: string; status: BookingStatus; name: string; email: string;
   category: Category; type: 'daily' | 'season'; quantity: number; amountPaise: number;
   expiresAt: string; dates: string[]; tournament: string; venue: string; timeZone: string;
+  orderId: string | null; ticketCount: number; issue: 'AMOUNT_MISMATCH' | 'SOLD_OUT' | 'DATE_PASSED' | null;
 };
 
 type BookingRow = RowDataPacket & Omit<Booking, 'dates'> & { holdId: string };
@@ -19,6 +20,9 @@ export async function readBooking(token: string): Promise<Booking | null> {
     SELECT b.hold_id AS holdId, b.reference, b.amount_paise AS amountPaise,
       IF(b.status = 'PENDING_PAYMENT' AND ch.expires_at <= UTC_TIMESTAMP(3), 'EXPIRED', b.status) AS status,
       cg.name, cg.email, ch.category, ch.ticket_type AS type, ch.quantity, ch.expires_at AS expiresAt,
+      b.gateway_order_id AS orderId,
+      (SELECT COUNT(*) FROM tickets WHERE tickets.hold_id = b.hold_id) AS ticketCount,
+      (SELECT issue FROM payments WHERE payments.hold_id = b.hold_id AND issue <> 'EXTRA_CHARGE' LIMIT 1) AS issue,
       t.name AS tournament, t.venue, t.time_zone AS timeZone
     FROM bookings AS b JOIN checkout_holds AS ch ON ch.id = b.hold_id
     JOIN checkout_guests AS cg ON cg.hold_id = b.hold_id

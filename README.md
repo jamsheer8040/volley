@@ -6,7 +6,7 @@ Backend foundation and public ticket selection preview for the Volleyball Tourna
 
 Requires Node.js 24 and MySQL 8. Use an existing development database or start the included local MySQL service with `docker compose up -d mysql`.
 
-1. Copy `.env.example` to `.env.local`. Set the database connection and application origin for your local environment. Set `APP_SECRET` to at least 32 random characters. It creates the private booking links, so changing it later breaks links already sent.
+1. Copy `.env.example` to `.env.local`. Set the database connection and application origin for your local environment. Set `APP_SECRET` to at least 32 random characters. It creates the private booking links, so changing it later breaks links and tickets already sent.
 2. Run `npm ci` and `npm run db:migrate`.
 3. Use `npm run staff:create -- email@example.com ADMIN` to create the first administrator. Pass a 12–128 character password on stdin from a secure prompt or password manager. Use `SCANNER` for gate staff.
 4. Run `npm run dev` and check `http://localhost:3000/api/health`.
@@ -47,7 +47,7 @@ a UUID v4 `id` as the retry key, `type`, `category`, `quantity` (1–99), the
 required `guest` details, and `date` for daily reservations. Reuse the same ID for a retry of the same
 selection. Expired holds are ignored for capacity and a new attempt needs a
 new ID. Leave the endpoint disabled on public deployments until guest
-payment reconciliation is integrated. With live
+live payments have been tested. With live
 inventory, `APP_ORIGIN` and the flag configured, the ticket review lets a guest
 enter sample contact details, confirm email, accept the test ticket policy,
 and reserve without payment. The API checks the price and covered dates
@@ -64,7 +64,26 @@ Checkout allows 10 attempts per email or mobile number and 100 per network
 address every 15 minutes. The address is the last entry in
 `X-Forwarded-For`, so production needs exactly one trusted proxy that sets it.
 
-Send mutations from the origin configured in `APP_ORIGIN`. Non-browser clients must include that exact `Origin` header and preserve the session cookie. Dates use YYYY-MM-DD and gate times use local HH:mm or HH:mm:ss. The match-day endpoint creates dates only. Rescheduling, ticketing, payments and gate redemption are subsequent phases.
+## Payments
+
+Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` to enable the pay button on
+booking pages. For the webhook, add `https://<your domain>/api/payments/razorpay/webhook`
+in the Razorpay dashboard with the `payment.captured` and `order.paid` events,
+and put its secret in `RAZORPAY_WEBHOOK_SECRET`. Razorpay does not accept
+localhost webhooks. Local test payments are confirmed by the booking page instead.
+
+Webhooks and browser messages only prompt a check. The server asks Razorpay for
+the order's payments and issues tickets when the captured amount and currency
+match. It records these cases in `payments.issue` for the office:
+`AMOUNT_MISMATCH`, `SOLD_OUT`, `DATE_PASSED` and `EXTRA_CHARGE`.
+
+Run `npm run payments:reconcile` every few minutes in production. It finds
+payments whose webhook never arrived. `APP_SECRET` also creates ticket QR and
+manual codes, so changing it invalidates every issued ticket.
+
+## Requests
+
+Send mutations from the origin configured in `APP_ORIGIN`. Non-browser clients must include that exact `Origin` header and preserve the session cookie. Dates use YYYY-MM-DD and gate times use local HH:mm or HH:mm:ss. The match-day endpoint creates dates only. Ticket PDFs, email, gate redemption and rescheduling are subsequent phases.
 
 Run `npm test`, `npm run typecheck` and `npm run build` to verify the app. Database tests run when `TEST_DATABASE_URL` names a separate database ending in `_test`. Every table in it is dropped on each run. Open http://localhost:3000 for the public booking preview. The event details and prices in the preview are sample data. Running the preview does not require MySQL.
 
