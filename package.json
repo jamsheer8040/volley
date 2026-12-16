@@ -19,6 +19,9 @@
     "staff:create": "node --env-file-if-exists=.env.local scripts/create-staff.mjs"
   },
   "dependencies": {
+    "@fontsource/hanken-grotesk": "^5.3.1",
+    "@fontsource/passion-one": "^5.3.1",
+    "@pdf-lib/fontkit": "^1.1.1",
     "jsqr": "^1.4.0",
     "mysql2": "^3.26.7",
     "next": "^16.5.1",

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { ticketDates, ticketTexts } from '../src/ticket-design.ts';
+import type { TicketSet } from '../src/tickets.ts';
 import test from 'node:test';
 import { hashPassword, verifyPassword } from '../src/password.ts';
 import { eligibleSeasonDates, isCalendarDate, isClockTime, isTimeZone, type AdmissionDay } from '../src/schedule.ts';
@@ -31,4 +33,20 @@ test('staff passwords use individual salts and reject incorrect credentials', as
   assert.equal(await verifyPassword(password, hash), true);
   assert.equal(await verifyPassword('wrong passphrase', hash), false);
   assert.equal(await verifyPassword(password), false);
+});
+
+test('ticket dates and texts fit the design', () => {
+  assert.equal(ticketDates(['2027-01-02']), 'Sat, 2 Jan 2027');
+  assert.equal(ticketDates(['2027-01-02', '2027-01-08']), '2-8 Jan 2027');
+  assert.equal(ticketDates(['2027-01-30', '2027-02-02']), '30 Jan - 2 Feb 2027');
+  assert.equal(ticketDates(['2026-12-30', '2027-01-02']), '30 Dec 2026 - 2 Jan 2027');
+  const width = (value: string, _: unknown, size: number) => value.length * size * 0.6;
+  const long = 'Averyveryverylongwordthatneverends '.repeat(6).trim();
+  const set = {
+    booking: { reference: 'SVSAMPLE22', name: long, tournament: long, venue: long, category: 'Gallery', type: 'season', dates: ['2027-01-02', '2027-01-08'], notes: [{ date: '2027-01-08', note: long }] },
+    tickets: [{ number: 'SVSAMPLE22-01', qr: 'sample', code: 'WMWMWM' }], days: [], unitPricePaise: 125000, test: true,
+  } as unknown as TicketSet;
+  for (const { value, x, size, spacing = 0 } of ticketTexts(set, 0, { width, readable: (text) => text })) {
+    assert.ok(x + width(value, 0, size) + (value.length - 1) * spacing <= 528, value);
+  }
 });

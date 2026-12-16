@@ -7,7 +7,7 @@ import { database, inTransaction } from './db.ts';
 import type { Category } from './inventory.ts';
 import { reconcileOrder } from './payments.ts';
 import { razorpayReady } from './razorpay.ts';
-import { readTickets, type Ticket } from './tickets.ts';
+import { readTickets, type TicketSet } from './tickets.ts';
 
 export type BookingSummary = {
   reference: string; status: BookingStatus; name: string; email: string; mobile: string; category: Category;
@@ -117,10 +117,7 @@ export async function readOfficeBooking(reference: string, issuer = false): Prom
   };
 }
 
-export type TicketPreview = {
-  event: string; venue: string; category: Category; type: 'daily' | 'season'; name: string; dates: string[]; test: boolean; tickets: Ticket[];
-};
-export type OfficeResult = { status: number; error?: string; link?: string; preview?: TicketPreview };
+export type OfficeResult = { status: number; error?: string; link?: string; preview?: TicketSet };
 const missing: OfficeResult = { status: 404, error: 'Booking not found.' };
 
 // The customer's own private link. It opens the same tickets, so nothing new is created.
@@ -133,11 +130,7 @@ export async function ticketLink(staffId: number, reference: string, issuer = fa
     const [[{ valid }]] = await connection.execute<RowDataPacket[]>("SELECT COUNT(*) AS valid FROM tickets WHERE hold_id = ? AND status = 'VALID'", [booking.holdId]);
     if (booking.status !== 'PAID' || !valid || !set) return { status: 409, error: 'This booking has no valid tickets to send.' };
     await recordAudit(connection, staffId, 'ticket_link_opened', {}, booking.holdId);
-    const { tournament: event, venue, category, type, name, dates } = set.booking;
-    return {
-      status: 200, link: `${new URL(process.env.APP_ORIGIN!).origin}/booking/${token}`,
-      preview: { event, venue, category, type, name, dates, test: set.test, tickets: set.tickets },
-    };
+    return { status: 200, link: `${new URL(process.env.APP_ORIGIN!).origin}/booking/${token}`, preview: set };
   });
 }
 

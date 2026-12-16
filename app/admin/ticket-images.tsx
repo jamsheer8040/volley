@@ -1,62 +1,73 @@
 'use client';
 
+import '@fontsource/hanken-grotesk/500.css';
+import '@fontsource/hanken-grotesk/700.css';
+import '@fontsource/hanken-grotesk/800.css';
+import '@fontsource/passion-one/700.css';
 import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
-import type { TicketPreview } from '../../src/office.ts';
-import { formatDate } from './request.ts';
+import { qrArea, ticketSize, ticketTexts, type TicketFont } from '../../src/ticket-design.ts';
+import type { TicketSet } from '../../src/tickets.ts';
 
-type Image = { number: string; url: string };
-const width = 800, height = 1130, edge = 56;
+type Picture = { number: string; url: string };
+const scale = 2.5, width = ticketSize.width * scale, height = Math.round(ticketSize.height * scale);
+const fonts: Record<TicketFont, [weight: number, family: string]> = {
+  heading: [700, '"Passion One"'], medium: [500, '"Hanken Grotesk"'], bold: [700, '"Hanken Grotesk"'], extraBold: [800, '"Hanken Grotesk"'],
+};
+const fontOf = (font: TicketFont, size: number) => `${fonts[font][0]} ${size}px ${fonts[font][1]}, sans-serif`;
 
 // Draws one ticket. The preview on screen is exactly the PNG that gets downloaded.
-async function drawTicket({ event, venue, category, type, name, dates, test }: TicketPreview, { number, qr, code }: TicketPreview['tickets'][number]) {
-  const style = getComputedStyle(document.documentElement);
-  const color = (variable: string) => style.getPropertyValue(variable).trim();
+function drawTicket(set: TicketSet, index: number, background: HTMLImageElement) {
+  const { number, qr } = set.tickets[index];
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext('2d')!;
-  const text = (value: string, y: number, size: number, fill: string, center = false) => {
-    // Long names and venues shrink until they fit.
-    do { context.font = `700 ${size}px ${style.fontFamily}`; size -= 1; } while (size > 14 && context.measureText(value).width > width - edge * 2);
-    context.fillStyle = fill;
-    context.textAlign = center ? 'center' : 'left';
-    context.fillText(value, center ? width / 2 : edge, y, width - edge * 2);
-  };
-  context.fillStyle = 'white';
-  context.fillRect(0, 0, width, height);
-  context.fillStyle = color('--grape-dark');
-  context.fillRect(0, 0, width, 160);
-  text(event, 76, 38, 'white');
-  text(venue, 122, 24, '#e9dbf7');
-  text(`${category.toUpperCase()} · ${type === 'daily' ? 'DAILY TICKET' : 'SEASON PASS'}`, 224, 36, color('--text'));
-  text(dates.length > 2 ? `${formatDate(dates[0])} to ${formatDate(dates.at(-1)!)} (${dates.length} match days)` : dates.map(formatDate).join(', '), 270, 28, color('--grape'));
-  const code2d = document.createElement('canvas');
-  await QRCode.toCanvas(code2d, qr, { errorCorrectionLevel: 'M', margin: 4, width: 560 });
-  context.drawImage(code2d, (width - code2d.width) / 2, 290);
-  text('Manual code', 880, 22, color('--text-muted'), true);
-  text(code.split('').join(' '), 934, 46, color('--text'), true);
-  text(number, 994, 28, color('--text'), true);
-  text(name, 1030, 26, color('--text-muted'), true);
-  text(`${type === 'daily' ? 'One entry only.' : 'One entry per match day.'} No refund. Keep this ticket private.`, 1060, 18, color('--text-muted'), true);
-  if (test) {
-    context.fillStyle = '#f66e42';
-    context.fillRect(0, height - 60, width, 60);
-    text('TEST TICKET - NOT VALID FOR ENTRY', height - 21, 24, color('--text'), true);
+  context.scale(scale, scale);
+  context.drawImage(background, 0, 0, ticketSize.width, ticketSize.height);
+
+  // Whole pixels keep the edges of the QR code sharp.
+  const { modules } = QRCode.create(qr, { errorCorrectionLevel: 'M' });
+  const cell = Math.floor(qrArea.side * scale / modules.size), start = { x: Math.round(qrArea.x * scale), y: Math.round(qrArea.y * scale) };
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.fillStyle = 'black';
+  for (let row = 0; row < modules.size; row++) {
+    for (let column = 0; column < modules.size; column++) {
+      if (modules.get(row, column)) context.fillRect(start.x + column * cell, start.y + row * cell, cell, cell);
+    }
+  }
+  context.scale(scale, scale);
+
+  const measure = (value: string, font: TicketFont, size: number) => { context.font = fontOf(font, size); return context.measureText(value).width; };
+  for (const { value, x, y, size, font, color, spacing } of ticketTexts(set, index, { width: measure, readable: (text) => text.normalize('NFC').replace(/\s+/g, ' ').trim() })) {
+    let left = x;
+    for (const piece of spacing ? value : [value]) {
+      const step = measure(piece, font, size);
+      context.fillStyle = color;
+      context.fillText(piece, left, y);
+      left += step + (spacing ?? 0);
+    }
   }
   return { number, url: canvas.toDataURL('image/png') };
 }
 
-export default function TicketImages({ preview, pdfUrl }: { preview: TicketPreview; pdfUrl: string }) {
-  const [images, setImages] = useState<Image[]>();
+async function drawTickets(set: TicketSet): Promise<Picture[]> {
+  const background = new Image();
+  background.src = '/ticket-background.svg';
+  // The canvas needs the fonts to be ready, or the text is drawn in a different one.
+  await Promise.all([background.decode(), ...(Object.keys(fonts) as TicketFont[]).map((font) => document.fonts.load(fontOf(font, 20)))]);
+  return set.tickets.map((_, index) => drawTicket(set, index, background));
+}
+
+export default function TicketImages({ preview, pdfUrl }: { preview: TicketSet; pdfUrl: string }) {
+  const [images, setImages] = useState<Picture[]>();
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let current = true;
     setImages(undefined);
-    // The canvas needs the font to be ready, or the text is drawn in a different one.
-    document.fonts.ready.then(() => Promise.all(preview.tickets.map((ticket) => drawTicket(preview, ticket))))
-      .then((drawn) => { if (current) setImages(drawn); }, () => { if (current) setFailed(true); });
+    setFailed(false);
+    drawTickets(preview).then((drawn) => { if (current) setImages(drawn); }, () => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [preview]);
 

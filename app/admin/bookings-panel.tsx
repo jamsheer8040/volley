@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { BookingDetail, BookingFilter, BookingSummary, TicketPreview } from '../../src/office.ts';
+import type { BookingDetail, BookingFilter, BookingSummary } from '../../src/office.ts';
+import type { TicketSet } from '../../src/tickets.ts';
 import { whatsappLink } from '../../src/whatsapp.ts';
 import PaymentFields, { paymentFrom } from './payment-fields';
 import { formatDate, request, type PanelProps } from './request.ts';
@@ -51,7 +52,7 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
   const [found, setFound] = useState<Found>();
   const [booking, setBooking] = useState<BookingDetail>();
   const [link, setLink] = useState('');
-  const [preview, setPreview] = useState<TicketPreview>();
+  const [preview, setPreview] = useState<TicketSet>();
   const [pdf, setPdf] = useState<File>();
   const pdfUrl = link && `/api/bookings/${new URL(link).pathname.split('/').pop()}/tickets`;
 
@@ -62,7 +63,7 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
   const clearLink = () => { setLink(''); setPreview(undefined); setPdf(undefined); };
   // The customer's private link, ready to send. Issuing tickets fetches it straight away.
   const getLink = async (reference: string) => {
-    const result = await request<{ link: string; preview: TicketPreview }>(`${api}/${reference}`, 'POST', { action: 'link' });
+    const result = await request<{ link: string; preview: TicketSet }>(`${api}/${reference}`, 'POST', { action: 'link' });
     setLink(result.link);
     setPreview(result.preview);
     await open(reference);
