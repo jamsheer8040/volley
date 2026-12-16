@@ -1,6 +1,9 @@
 import type { Metadata } from 'next';
+import QRCode from 'qrcode';
 import { notFound } from 'next/navigation';
 import { razorpayReady } from '../../../src/razorpay.ts';
+import { testPaymentsEnabled } from '../../../src/test-payments.ts';
+import { readTickets } from '../../../src/tickets.ts';
 import PaymentPanel from './payment-panel';
 import { readBooking, type BookingStatus } from '../../../src/bookings.ts';
 
@@ -28,6 +31,11 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
       ? 'Payment received. Your ticket could not be issued because a match day on this booking is no longer available. Please contact the organizer with your booking reference.'
       : statuses[booking.status].text;
   const pending = booking.status === 'PENDING_PAYMENT';
+  const canSimulate = pending && testPaymentsEnabled();
+  const set = booking.status === 'PAID' ? await readTickets(token) : null;
+  const tickets = await Promise.all((set?.tickets ?? []).map(async (ticket) => ({
+    ...ticket, image: await QRCode.toDataURL(ticket.qr, { errorCorrectionLevel: 'M', margin: 4, width: 480 }),
+  })));
   const until = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: booking.timeZone, timeZoneName: 'short' });
   return (
     <main className="page booking-page">
@@ -35,9 +43,26 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
       <h1>{title}</h1>
       <p>{text}</p>
       {booking.status === 'PENDING_PAYMENT' && <p>Held until <strong>{until.format(new Date(booking.expiresAt))}</strong>.</p>}
-      {pending && !razorpayReady() && <p>Online payment is not open yet.</p>}
-      {razorpayReady() && (pending || (booking.status === 'EXPIRED' && booking.orderId)) && (
-        <PaymentPanel token={token} canPay={pending} started={Boolean(booking.orderId)} event={booking.tournament} />
+      {pending && !razorpayReady() && !canSimulate && <p>Online payment is not open yet.</p>}
+      {(canSimulate || (razorpayReady() && (pending || (booking.status === 'EXPIRED' && booking.orderId)))) && (
+        <PaymentPanel token={token} canPay={pending && razorpayReady()} canSimulate={canSimulate}
+          started={razorpayReady() && Boolean(booking.orderId)} event={booking.tournament} />
+      )}
+      {tickets.length > 0 && (
+        <section aria-label="Your tickets">
+          {set?.test && <p className="test-ticket">Test tickets. Not valid for entry.</p>}
+          <a className="checkout" href={`/api/bookings/${token}/tickets`} download>Download tickets (PDF) <span aria-hidden="true">↓</span></a>
+          <p>Each person needs their own ticket. Keep these codes private.</p>
+          <ul className="ticket-list">
+            {tickets.map((ticket) => (
+              <li key={ticket.number}>
+                <img src={ticket.image} alt={`QR code for ticket ${ticket.number}`} width={200} height={200} />
+                <strong>{ticket.number}</strong>
+                <span>Manual code <b>{ticket.code}</b></span>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       <dl>
         <div><dt>Booking reference</dt><dd><strong>{booking.reference}</strong></dd></div>

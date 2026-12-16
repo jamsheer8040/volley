@@ -20,13 +20,13 @@ async function loadCheckout() {
   });
 }
 
-export default function PaymentPanel({ token, canPay, started, event }: { token: string; canPay: boolean; started: boolean; event: string }) {
+export default function PaymentPanel({ token, canPay, canSimulate, started, event }: { token: string; canPay: boolean; canSimulate: boolean; started: boolean; event: string }) {
   const router = useRouter();
   const checkedOnce = useRef(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
-  const post = useCallback(async (action: 'pay' | 'status') => {
+  const post = useCallback(async (action: 'pay' | 'status' | 'test-payment') => {
     const response = await fetch(`/api/bookings/${token}/${action}`, { method: 'POST' });
     const body = await response.json().catch(() => null);
     if (!response.ok) throw new Error(body?.error ?? 'Something went wrong. Please try again.');
@@ -77,6 +77,18 @@ export default function PaymentPanel({ token, canPay, started, event }: { token:
     }
   }
 
+  async function simulate() {
+    setBusy(true);
+    setMessage('');
+    try {
+      await post('test-payment');
+      router.refresh();
+    } catch (failure) {
+      setBusy(false);
+      setMessage((failure as Error).message);
+    }
+  }
+
   async function checkNow() {
     setBusy(true);
     setMessage('');
@@ -89,6 +101,7 @@ export default function PaymentPanel({ token, canPay, started, event }: { token:
   return (
     <div className="payment-panel">
       {canPay && <button type="button" className="checkout" disabled={busy} onClick={pay}>Pay now <span aria-hidden="true">↗</span></button>}
+      {canSimulate && <button type="button" className="nav-book" disabled={busy} onClick={simulate}>Simulate payment (test only)</button>}
       {started && <button type="button" className="nav-book" disabled={busy} onClick={checkNow}>Already paid? Check again</button>}
       <p role="status">{message}</p>
     </div>

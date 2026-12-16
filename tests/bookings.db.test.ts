@@ -10,6 +10,9 @@ import { readCatalog } from '../src/catalog.ts';
 import { createHold, type HoldRequest } from '../src/checkout-holds.ts';
 import { database } from '../src/db.ts';
 import { reconcileOrder, reconcilePending, startPayment } from '../src/payments.ts';
+import { simulatePayment, testPaymentsEnabled } from '../src/test-payments.ts';
+import { ticketPdf } from '../src/ticket-pdf.ts';
+import { readTickets } from '../src/tickets.ts';
 import { codeHash, qrHash, ticketCode, ticketQrToken } from '../src/ticket-keys.ts';
 import { checkoutPolicy, type GuestCheckout } from '../src/guest-checkout.ts';
 
@@ -256,4 +259,35 @@ test('an outage asks Razorpay to resend, and the scheduled check finds missed pa
   assert.equal((await ticketRows(hold.id)).length, 0);
   assert.deepEqual(await reconcilePending(), { checked: 1, failed: 0 });
   assert.equal((await ticketRows(hold.id)).length, 1);
+});
+
+test('simulated payments work only on localhost and never with live keys', () => {
+  const saved = { ...process.env };
+  try {
+    const enabled = (flag: string, origin: string, key = '') => {
+      Object.assign(process.env, { TEST_PAYMENTS_ENABLED: flag, APP_ORIGIN: origin, RAZORPAY_KEY_ID: key });
+      return testPaymentsEnabled();
+    };
+    assert.equal(enabled('true', 'http://localhost:3000'), true);
+    assert.equal(enabled('false', 'http://localhost:3000'), false);
+    assert.equal(enabled('true', 'https://tickets.example.com'), false);
+    assert.equal(enabled('true', 'https://localhost.example.com'), false);
+    assert.equal(enabled('true', 'http://localhost:3000', 'rzp_live_x'), false);
+    assert.equal(enabled('true', ''), false);
+  } finally { Object.assign(process.env, saved); }
+});
+
+test('a simulated payment issues one set of downloadable test tickets', { skip }, async () => {
+  Object.assign(process.env, { TEST_PAYMENTS_ENABLED: 'true', APP_ORIGIN: 'http://localhost:3000' });
+  const hold = await reserve(daily(2), guest({ name: 'അനു Test' }));
+  assert.equal(await readTickets(hold.token), null);
+  await Promise.all([simulatePayment(hold.token), simulatePayment(hold.token)]);
+  const set = await readTickets(hold.token);
+  assert.equal(set?.test, true);
+  assert.deepEqual(set?.tickets.map(({ number }) => number), [hold.reference + '-01', hold.reference + '-02']);
+  assert.equal(new Set(set?.tickets.map(({ qr }) => qr)).size, 2);
+  assert.equal(Buffer.from(await ticketPdf(set!)).subarray(0, 5).toString(), '%PDF-');
+  await database().query("UPDATE tickets SET status = 'BLOCKED' WHERE hold_id = ? AND sequence = 1", [hold.id]);
+  assert.deepEqual((await readTickets(hold.token))?.tickets.map(({ number }) => number), [hold.reference + '-02']);
+  assert.equal(await simulatePayment('A'.repeat(43)), false);
 });

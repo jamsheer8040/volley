@@ -340,3 +340,9 @@ html[data-theme="warm"] dialog::backdrop { background: #21140280; }
 .booking-page dd { margin: 0; overflow-wrap: anywhere; }
 .payment-panel { display: grid; justify-items: start; gap: 10px; margin: 20px 0; }
 .payment-panel p:empty { display: none; }
+.booking-page a.checkout { text-decoration: none; margin-top: 20px; }
+.ticket-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px,1fr)); gap: 14px; margin: 18px 0; padding: 0; list-style: none; }
+.ticket-list li { display: grid; justify-items: center; gap: 6px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: white; }
+.ticket-list b { letter-spacing: 2px; }
+.test-ticket { padding: 10px 14px; border-radius: 10px; background: #ffe3d8; color: #7a2410; font-weight: 700; }
+.booking-page section > p { margin: 14px 0; }

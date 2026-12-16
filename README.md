@@ -81,9 +81,19 @@ Run `npm run payments:reconcile` every few minutes in production. It finds
 payments whose webhook never arrived. `APP_SECRET` also creates ticket QR and
 manual codes, so changing it invalidates every issued ticket.
 
+## Testing without Razorpay
+
+Set `TEST_PAYMENTS_ENABLED=true` while `APP_ORIGIN` is on `localhost` to show a
+**Simulate payment** button on booking pages. It issues tickets through the same
+steps as a real payment, and marks them as test tickets. It stays off on any
+other address and with live Razorpay keys.
+
+Customers download their PDF from `GET /api/bookings/<token>/tickets`. PDF text
+supports Latin letters only. A name in another script is left off the ticket.
+
 ## Requests
 
-Send mutations from the origin configured in `APP_ORIGIN`. Non-browser clients must include that exact `Origin` header and preserve the session cookie. Dates use YYYY-MM-DD and gate times use local HH:mm or HH:mm:ss. The match-day endpoint creates dates only. Ticket PDFs, email, gate redemption and rescheduling are subsequent phases.
+Send mutations from the origin configured in `APP_ORIGIN`. Non-browser clients must include that exact `Origin` header and preserve the session cookie. Dates use YYYY-MM-DD and gate times use local HH:mm or HH:mm:ss. The match-day endpoint creates dates only. Ticket email, gate redemption and rescheduling are subsequent phases.
 
 Run `npm test`, `npm run typecheck` and `npm run build` to verify the app. Database tests run when `TEST_DATABASE_URL` names a separate database ending in `_test`. Every table in it is dropped on each run. Open http://localhost:3000 for the public booking preview. The event details and prices in the preview are sample data. Running the preview does not require MySQL.
 
