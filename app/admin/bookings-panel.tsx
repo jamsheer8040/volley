@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { BookingDetail, BookingFilter, BookingSummary } from '../../src/office.ts';
+import type { BookingDetail, BookingFilter, BookingSummary, TicketPreview } from '../../src/office.ts';
 import { whatsappLink } from '../../src/whatsapp.ts';
 import PaymentFields, { paymentFrom } from './payment-fields';
 import { formatDate, request, type PanelProps } from './request.ts';
+import TicketImages from './ticket-images';
 
 type Found = { bookings: BookingSummary[]; more: boolean; problems: number; orders: number };
 const api = '/api/admin/bookings';
@@ -50,17 +51,20 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
   const [found, setFound] = useState<Found>();
   const [booking, setBooking] = useState<BookingDetail>();
   const [link, setLink] = useState('');
+  const [preview, setPreview] = useState<TicketPreview>();
   const [pdf, setPdf] = useState<File>();
+  const pdfUrl = link && `/api/bookings/${new URL(link).pathname.split('/').pop()}/tickets`;
 
   const find = async (next: BookingFilter) => {
     setFound(await request<Found>(api, 'POST', { search, filter: next }));
     setFilter(next);
   };
-  const clearLink = () => { setLink(''); setPdf(undefined); };
+  const clearLink = () => { setLink(''); setPreview(undefined); setPdf(undefined); };
   // The customer's private link, ready to send. Issuing tickets fetches it straight away.
   const getLink = async (reference: string) => {
-    const result = await request<{ link: string }>(`${api}/${reference}`, 'POST', { action: 'link' });
+    const result = await request<{ link: string; preview: TicketPreview }>(`${api}/${reference}`, 'POST', { action: 'link' });
     setLink(result.link);
+    setPreview(result.preview);
     await open(reference);
     // Only phones and some browsers can share files, and they need the file ready before the tap.
     if (!navigator.canShare) return;
@@ -116,6 +120,8 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
   const act = (body: object, message: string) => void run(async () => {
     await request(`${api}/${booking.reference}`, 'POST', body);
     setNotice(message);
+    // Blocking or cancelling changes which tickets may be sent.
+    clearLink();
     await open(booking.reference);
   });
   const waiting = booking.channel === 'WHATSAPP' && (booking.status === 'PENDING_PAYMENT' || booking.status === 'EXPIRED');
@@ -175,6 +181,7 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
             {pdf && <button type="button" onClick={() => { navigator.share({ files: [pdf] }).catch(() => {}); }}>Share ticket PDF</button>}
             {booking.email && <a href={`mailto:${encodeURIComponent(booking.email)}?subject=${encodeURIComponent('Your volleyball tickets ' + booking.reference)}&body=${encodeURIComponent(message)}`}>Open email ↗</a>}
           </div>
+          {preview && <TicketImages preview={preview} pdfUrl={pdfUrl} />}
         </>}
       </div>}
 

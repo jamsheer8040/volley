@@ -176,7 +176,7 @@ email or mobile, and can list only the WhatsApp order drafts or the payment prob
 
 | Action | What it does |
 |---|---|
-| Get the ticket link | Shows the customer's existing private link to copy, or to send from the staff member's own WhatsApp or email app. Phones can also share the PDF. The app itself sends nothing. |
+| Get the ticket link | Shows the customer's existing private link to copy, or to send from the staff member's own WhatsApp or email app. Also shows each ticket, to download as a PDF or PNG. Phones can share the PDF. The app itself sends nothing. |
 | Block / unblock a ticket | Needs a reason. Blocking stops entry and removes the ticket from the PDF. Payments and past entries stay, and the place does not go back on sale. |
 | Mark as settled | Closes a payment problem with a note. Make any refund in the Razorpay dashboard first. |
 | Check with Razorpay | Reads the latest payment status for the booking. |

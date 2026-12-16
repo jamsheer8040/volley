@@ -443,7 +443,9 @@ test('resending gives the same private link, only for valid tickets, and never l
   const hold = await reserve(daily());
   assert.equal((await ticketLink(1, hold.reference)).status, 409);
   await simulatePayment(hold.token);
-  assert.equal((await ticketLink(1, hold.reference)).link, 'http://localhost:3000/booking/' + hold.token);
+  const sent = await ticketLink(1, hold.reference);
+  assert.equal(sent.link, 'http://localhost:3000/booking/' + hold.token);
+  assert.deepEqual(sent.preview?.tickets, (await readTickets(hold.token))!.tickets);
   const log = await history();
   assert.deepEqual(log.map(({ action }) => action), ['ticket_link_opened']);
   assert.ok(!JSON.stringify(log).includes(hold.token));
