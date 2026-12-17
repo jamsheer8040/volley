@@ -98,7 +98,7 @@ manual codes, so changing it invalidates every issued ticket.
   details. The customer must press send. The order is in `/admin` either way. The page also shows the UPI ID
   and a UPI payment QR code when an ID is set.
 
-A WhatsApp order holds its places for 6 hours, is limited to 10 tickets, and each mobile number can have one
+A WhatsApp order holds its places for 2 hours, is limited to 10 tickets, and each mobile number can have one
 unpaid order. Changing the setting does not change bookings already made. An expired order can still be issued
 while enough places are left.
 

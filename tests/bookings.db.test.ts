@@ -562,7 +562,7 @@ test('a WhatsApp order holds its places for hours and gets tickets only when sta
   await sell(1, daily(1), received(50000), guest({ mobile: '+919876500002' }));
   assert.deepEqual((await findBookings('', 'all')).bookings.map(({ reference }) => reference)[0], order.reference);
   const minutes = (Date.parse(order.expiresAt) - Date.now()) / 60_000;
-  assert.ok(minutes > 359 && minutes < 361, String(minutes));
+  assert.ok(minutes > 119 && minutes < 121, String(minutes));
   assert.equal(await simulatePayment(order.token), false);
   assert.equal((await startPayment(order.token)).status, 404);
   assert.equal(await readTickets(order.token), null);

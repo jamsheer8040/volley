@@ -2,7 +2,7 @@ import { eligibleSeasonDates, type AdmissionDay } from './schedule.ts';
 
 export const holdMinutes = 10;
 // Staff settle WhatsApp orders by hand, so their places stay reserved much longer.
-export const orderHoldMinutes = 6 * 60;
+export const orderHoldMinutes = 2 * 60;
 export const orderTicketLimit = 10;
 
 export function holdExpiration(days: readonly AdmissionDay[], now: Date, timeZone: string, minutes = holdMinutes): Date {
