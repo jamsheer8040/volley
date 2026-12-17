@@ -2,6 +2,10 @@
 
 Backend foundation and public ticket selection preview for the Volleyball Tournament PWA PRD v1.1.
 
+## Putting it online
+
+See [deploy/README.md](deploy/README.md) for the DigitalOcean server setup.
+
 ## Local development
 
 Requires Node.js 24 and MySQL 8. Use an existing development database or start the included local MySQL service with `docker compose up -d mysql`.
