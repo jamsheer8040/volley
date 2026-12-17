@@ -20,24 +20,25 @@ step() { echo; echo "== $1"; }
 
 step 'Installing system updates and programs'
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get -y upgrade
-apt-get install -y ca-certificates curl gnupg git openssl ufw mysql-server unattended-upgrades \
-  debian-keyring debian-archive-keyring apt-transport-https
+# A new server updates itself in the first minutes, so wait for that instead of failing.
+apt_get() { apt-get -o DPkg::Lock::Timeout=900 "$@"; }
+apt_get update
+apt_get -y upgrade
+apt_get install -y ca-certificates curl gnupg git openssl ufw mysql-server unattended-upgrades
 timedatectl set-timezone Asia/Kolkata 2>/dev/null || ln -sf /usr/share/zoneinfo/Asia/Kolkata /etc/localtime
 
 if ! node --version 2>/dev/null | grep -q '^v24\.'; then
   step 'Installing Node.js 24'
   curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
-  apt-get install -y nodejs
+  apt_get install -y nodejs
 fi
 
 if ! command -v caddy >/dev/null; then
   step 'Installing Caddy, which gives the site its secure https address'
   curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --yes --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
   curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
-  apt-get update
-  apt-get install -y caddy
+  apt_get update
+  apt_get install -y caddy
 fi
 
 # The build needs more memory than the app itself. Extra swap keeps it from failing.
@@ -55,7 +56,7 @@ ufw --force enable
 
 step 'Getting the app'
 id $user >/dev/null 2>&1 || useradd --system --create-home --home-dir $home --shell /usr/sbin/nologin $user
-[[ -d $app/.git ]] || runuser -u $user -- git clone "$repository" $app
+[[ -d $app/.git ]] || runuser -u $user -- git -C $home clone "$repository" $app
 
 if [[ ! -f $settings ]]; then
   step 'Creating the database and the settings file'
