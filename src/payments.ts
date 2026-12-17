@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { tokenHash } from './booking-keys.ts';
-import { claimedQuantity, database, withActiveTournamentLock } from './db.ts';
+import { claimedQuantity, database, withActiveTournamentLock, type EventChoice } from './db.ts';
 import { createOrder, orderPayments, type GatewayPayment } from './razorpay.ts';
 import { eligibleSeasonDates, type AdmissionDay } from './schedule.ts';
 import { codeHash, qrHash, ticketCode, ticketQrToken } from './ticket-keys.ts';
@@ -44,9 +44,12 @@ export async function startPayment(token: string) {
 
 // Razorpay's own record decides the outcome. Webhooks and browser messages only prompt this check.
 export async function reconcileOrder(orderId: string) {
-  const [[booking]] = await database().execute<RowDataPacket[]>('SELECT hold_id FROM bookings WHERE gateway_order_id = ?', [orderId]);
+  const [[booking]] = await database().execute<RowDataPacket[]>(`
+    SELECT b.hold_id, ch.tournament_id FROM bookings AS b JOIN checkout_holds AS ch ON ch.id = b.hold_id WHERE b.gateway_order_id = ?
+  `, [orderId]);
   if (!booking) return false;
-  await applyPayments(booking.hold_id, await orderPayments(orderId));
+  // The booking's own event, so a payment still lands while a test event is on the website.
+  await applyPayments(booking.hold_id, await orderPayments(orderId), booking.tournament_id);
   return true;
 }
 
@@ -66,7 +69,7 @@ export async function lockBooking(connection: PoolConnection, holdId: string, to
   return booking as LockedBooking | undefined;
 }
 
-export async function applyPayments(holdId: string, payments: readonly GatewayPayment[]) {
+export async function applyPayments(holdId: string, payments: readonly GatewayPayment[], event: EventChoice = 'live') {
   const done = await withActiveTournamentLock(async (connection, tournament) => {
     const booking = await lockBooking(connection, holdId, tournament.id);
     if (!booking) return false;
@@ -104,8 +107,10 @@ export async function applyPayments(holdId: string, payments: readonly GatewayPa
       for (let sequence = 1; sequence <= booking.quantity; sequence++) await issueTicket(connection, holdId, sequence);
     }
     return true;
-  });
-  if (!done) throw new Error('The booking is not part of the active tournament.');
+  }, event);
+  if (done === false) throw new Error('The booking is not part of this event.');
+  // A test event that was switched off takes no more payments. Razorpay is told the notice arrived, so it stops resending.
+  if (done === undefined) console.warn('Payment for a switched-off test event was not recorded:', holdId);
 }
 
 // The reservation ended before the payment arrived, so its places must still be free.

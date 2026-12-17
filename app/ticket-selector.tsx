@@ -151,7 +151,7 @@ export default function TicketSelector({ catalog, checkoutEnabled = false, byWha
           <p className="eyebrow">Total payable</p>
           <p className="total" aria-live="polite">{money.format(total)}</p>
           <button type="button" className="checkout" disabled={!count} onClick={() => dialog.current?.showModal()}>{activeHold ? 'View reservation' : 'Get your tickets'} <span aria-hidden="true">↗</span></button>
-          <p className="booking-note">{preview ? 'Sample prices · Payments are not enabled' : !checkoutEnabled ? 'Checkout is not open yet' : testMode ? 'Test reservations only' : byWhatsapp ? `Order on WhatsApp · Up to ${ticketLimit} tickets` : 'You pay on the next page'}</p>
+          <p className="booking-note">{preview ? 'Sample prices · Payments are not enabled' : !checkoutEnabled ? 'Checkout is not open yet' : testMode ? 'Test reservations only' : byWhatsapp ? `Order on WhatsApp · Up to ${ticketLimit} tickets` : `You pay on the next page · Up to ${ticketLimit} tickets`}</p>
         </aside>
       </div>
       <dialog ref={dialog} aria-labelledby="review-title">

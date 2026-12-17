@@ -43,7 +43,7 @@ export default async function Home() {
           <div className="hero-art" role="img" aria-label="SASC All India Volley 2027 tournament logo set" />
         </section>
         <div className="ribbon" aria-hidden="true">Rise. <span>✷</span> Spike. <span>✷</span> Conquer. <span>✷</span> Feel the energy.</div>
-        <TicketSelector catalog={catalog} byWhatsapp={byWhatsapp} ticketLimit={byWhatsapp ? orderTicketLimit : 99} testMode={testPaymentsEnabled()}
+        <TicketSelector catalog={catalog} byWhatsapp={byWhatsapp} ticketLimit={orderTicketLimit} testMode={testPaymentsEnabled()}
           checkoutEnabled={Boolean(catalog && process.env.CHECKOUT_HOLDS_ENABLED === 'true' && process.env.APP_ORIGIN && hasAppSecret())} />
       </main>
       <footer className="site-footer">

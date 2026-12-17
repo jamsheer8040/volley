@@ -60,6 +60,14 @@ private page at `/booking/<token>`. Only the token opens that page. Support
 staff can use the reference, which grants no access. Unpaid bookings expire with
 their reservation, and paid bookings keep their places.
 
+A customer books at most 10 tickets at a time, online or on WhatsApp; staff sales have no
+limit. Indian mobile numbers must have 10 digits starting with 6 to 9, may be typed
+with 0, 91 or +91 in front, and are saved as +91 and ten digits. Numbers from other
+countries must start with + and the country code.
+
+A payment is always recorded on its own booking's event, so it still lands while a
+test event is on the website.
+
 Checkout allows 10 attempts per email or mobile number and 100 per network
 address every 15 minutes. The address is the last entry in
 `X-Forwarded-For`, so production needs exactly one trusted proxy that sets it.

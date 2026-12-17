@@ -955,3 +955,24 @@ test('customers without an email can book and do not share one attempt limit', {
     if (before === undefined) delete process.env.CHECKOUT_HOLDS_ENABLED; else process.env.CHECKOUT_HOLDS_ENABLED = before;
   }
 });
+
+test('customers book at most 10 tickets at a time, while staff can sell more', { skip }, async () => {
+  await database().query('UPDATE match_day_inventory SET capacity = 50');
+  try {
+    const refused = await createHold(daily(11), guest({ expectedPricePaise: 50000 }));
+    assert.deepEqual([refused.status, 'error' in refused && refused.error], [409, 'You can book up to 10 tickets at a time.']);
+    await reserve(daily(10));
+    await sell(1, daily(12));
+  } finally { await database().query('UPDATE match_day_inventory SET capacity = 15'); }
+});
+
+test('a payment still gives tickets when its event is no longer on the website', { skip }, async () => {
+  const hold = await reserve(daily(2));
+  const orderId = await openOrder(hold.token);
+  charge(orderId);
+  await database().query('UPDATE tournaments SET active = FALSE WHERE id = 1');
+  try {
+    assert.equal((await notify(orderId)).status, 200);
+    assert.equal((await ticketRows(hold.id)).length, 2);
+  } finally { await database().query('UPDATE tournaments SET active = TRUE WHERE id = 1'); }
+});

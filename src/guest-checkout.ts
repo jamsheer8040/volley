@@ -19,15 +19,24 @@ type Input = Record<string, unknown>;
 const emailAddress = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const field = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 
+// Indian numbers are saved as +91 and ten digits, so staff can reach them on WhatsApp.
+// They may be typed with 0, 91 or +91 in front. Numbers from other countries must start with +.
+export function parseMobile(value: string) {
+  if (value.length > 30) return undefined;
+  const mobile = value.replace(/[ ()-]/g, '');
+  const indian = mobile.match(/^(?:\+?91|0)?([6-9]\d{9})$/);
+  if (indian) return '+91' + indian[1];
+  return /^\+(?!91)[1-9]\d{7,14}$/.test(mobile) ? mobile : undefined;
+}
+
 // The email can be left out. Staff do not accept the policy for the customer.
 export function parseGuestCheckout(body: Input, byStaff = false): { guest: GuestCheckout } | { error: string } {
   const name = field(body.name);
-  const rawMobile = field(body.mobile);
-  const mobile = rawMobile.replace(/[ ()-]/g, '');
+  const mobile = parseMobile(field(body.mobile));
   const email = field(body.email).toLowerCase();
 
   if (!name || name.length > 120 || /[\x00-\x1f\x7f]/.test(name)) return { error: 'Enter a valid name.' };
-  if (rawMobile.length > 30 || !/^\+?[0-9]{8,15}$/.test(mobile)) return { error: 'Enter a valid mobile number.' };
+  if (!mobile) return { error: 'Enter a valid 10-digit mobile number. For a number outside India, start with + and the country code.' };
   if (email && (email.length > 254 || !emailAddress.test(email))) return { error: 'Enter a valid email address.' };
   if (!byStaff && (body.acceptPolicy !== true || body.policyVersion !== checkoutPolicy.version)) {
     return { error: 'Accept the current ticket policy to continue.' };

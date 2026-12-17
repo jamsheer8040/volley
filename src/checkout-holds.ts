@@ -70,8 +70,9 @@ export async function placeHold(connection: PoolConnection, tournament: ActiveTo
     return { status: 200, hold: holdSummary(previous, expiresAt, dates) };
   }
 
+  // Customers book at most ten at a time, so one person cannot hold a whole category. Staff sales have no limit.
+  if (channel !== 'OFFICE' && request.quantity > orderTicketLimit) return { status: 409, error: `You can book up to ${orderTicketLimit} tickets at a time.` };
   if (channel === 'WHATSAPP') {
-    if (request.quantity > orderTicketLimit) return { status: 409, error: `You can order up to ${orderTicketLimit} tickets at a time.` };
     // Compare the last ten digits, because the country code is optional.
     const [[open]] = await connection.execute<RowDataPacket[]>(`
       SELECT 1 FROM bookings AS b JOIN checkout_holds AS ch ON ch.id = b.hold_id JOIN checkout_guests AS cg ON cg.hold_id = b.hold_id
