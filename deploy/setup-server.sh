@@ -169,6 +169,10 @@ $domain {
 	reverse_proxy 127.0.0.1:3000
 }
 CADDY
+# A main domain such as example.in also answers on www.example.in and sends visitors to the main address.
+if [[ $domain =~ ^[^.]+\.[^.]+$ ]]; then
+  printf '\nwww.%s {\n\tredir https://%s{uri} permanent\n}\n' "$domain" "$domain" >> /etc/caddy/Caddyfile
+fi
 
 step 'Building the app (takes a few minutes)'
 runuser -u $user -- bash -c "cd $app && npm ci --no-audit --no-fund && npm run db:migrate && npm run build"
