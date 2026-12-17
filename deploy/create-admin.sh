@@ -7,7 +7,8 @@ set -euo pipefail
 
 read -rp 'Email: ' email
 read -rp 'Role (SUPER_ADMIN, ADMIN, ISSUER or SCANNER) [SUPER_ADMIN]: ' role
-role=${role:-SUPER_ADMIN}
+role=$(echo "${role:-SUPER_ADMIN}" | tr '[:lower:] -' '[:upper:]__')
+[[ $role =~ ^(SUPER_ADMIN|ADMIN|ISSUER|SCANNER)$ ]] || { echo "Unknown role: $role. Run it again and press Enter for SUPER_ADMIN."; exit 1; }
 read -rsp 'Password (at least 12 characters): ' password; echo
 read -rsp 'Type the password again: ' again; echo
 [[ $password == "$again" ]] || { echo 'The passwords do not match.'; exit 1; }
