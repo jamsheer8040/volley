@@ -175,6 +175,8 @@ nav { display: flex; align-items: center; gap: 24px; color: var(--text-muted); f
 .booking-note { text-align: center; margin-top: 13px; }
 .site-footer { border-top: 1px solid var(--line); }
 .site-footer div p { margin-top: 12px; color: var(--text-muted); font-size: 12px; }
+.powered-by { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; font-weight: 700; letter-spacing: .055em; text-transform: uppercase; white-space: nowrap; }
+.powered-by strong { color: var(--grape-dark); font-size: 17px; font-weight: 1000; letter-spacing: .08em; }
 dialog { width: min(410px, calc(100% - 36px)); padding: 25px; border: 1px solid var(--line); border-radius: 16px; color: var(--text); }
 dialog p { margin: 12px 0; line-height: 1.5; }
 dialog::backdrop { background: #26123a70; }

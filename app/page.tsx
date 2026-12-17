@@ -48,7 +48,7 @@ export default async function Home() {
       </main>
       <footer className="site-footer">
         <div><a href="#top" className="wordmark">SASC VOLLEY</a><p>For the love of the game.</p></div>
-        <p className="eyebrow">2027 © Event concept</p>
+        <p className="powered-by">Powered by <strong>FINSER</strong></p>
       </footer>
     </div>
   );
