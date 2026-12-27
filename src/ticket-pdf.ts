@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import fontkit from '@pdf-lib/fontkit';
 import { PDFDocument, PDFString, rgb, type PDFFont } from 'pdf-lib';
 import QRCode from 'qrcode';
-import { mapLink, qrArea, ticketSize, ticketTexts, venueArea, type TicketFont } from './ticket-design.ts';
+import { mapLink, qrArea, ticketSize, ticketTexts, venueAreas, type TicketFont } from './ticket-design.ts';
 import type { TicketSet } from './tickets.ts';
 
 const files: Record<TicketFont, string> = {
@@ -58,11 +58,13 @@ export async function ticketPdf(set: TicketSet) {
       }
     }
 
-    const link = pdf.context.register(pdf.context.obj({
-      Type: 'Annot', Subtype: 'Link', Border: [0, 0, 0], A: { Type: 'Action', S: 'URI', URI: PDFString.of(mapLink(booking.venue)) },
-      Rect: [venueArea.x * point, height - (venueArea.y + venueArea.height) * point, (venueArea.x + venueArea.width) * point, height - venueArea.y * point],
-    }));
-    page.node.addAnnot(link);
+    for (const area of venueAreas) {
+      const link = pdf.context.register(pdf.context.obj({
+        Type: 'Annot', Subtype: 'Link', Border: [0, 0, 0], A: { Type: 'Action', S: 'URI', URI: PDFString.of(mapLink(booking.venue)) },
+        Rect: [area.x * point, height - (area.y + area.height) * point, (area.x + area.width) * point, height - area.y * point],
+      }));
+      page.node.addAnnot(link);
+    }
   }
   return await pdf.save();
 }

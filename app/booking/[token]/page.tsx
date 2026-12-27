@@ -7,6 +7,7 @@ import { readTickets } from '../../../src/tickets.ts';
 import { readPaymentSettings } from '../../../src/payment-settings.ts';
 import OrderPanel from './order-panel';
 import PaymentPanel from './payment-panel';
+import VenueLink from '../../venue-link';
 import { readBooking, type BookingStatus } from '../../../src/bookings.ts';
 
 export const dynamic = 'force-dynamic';
@@ -81,7 +82,7 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
       )}
       <dl>
         <div><dt>Booking reference</dt><dd><strong>{booking.reference}</strong></dd></div>
-        <div><dt>Event</dt><dd>{booking.tournament}<br />{booking.venue}</dd></div>
+        <div><dt>Event</dt><dd>{booking.tournament}<br /><VenueLink venue={booking.venue} /></dd></div>
         <div><dt>Tickets</dt><dd>{booking.quantity} × {booking.category} {booking.type === 'daily' ? 'daily ticket' : 'season pass'}</dd></div>
         <div><dt>{booking.dates.length > 1 ? 'Match days' : 'Match day'}</dt><dd>{booking.dates.map((date) => <span key={date}>{day.format(new Date(date))}<br /></span>)}</dd></div>
         <div><dt>Name</dt><dd>{booking.name}</dd></div>

@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import type { Catalog } from '../src/catalog.ts';
 import type { Category, OfferAvailability } from '../src/inventory.ts';
 import CheckoutReview from './checkout-review';
+import VenueLink from './venue-link';
 
 const previewDays = [
   { weekday: 'Saturday', date: '2 Jan', event: 'Match day' },
@@ -144,7 +145,7 @@ export default function TicketSelector({ catalog, checkoutEnabled = false, byWha
         </div>
         <aside className="booking" aria-labelledby="booking-title">
           <h3 id="booking-title">Your booking <small>({count})</small></h3>
-          <div className="booking-event"><strong>{catalog?.tournament.name ?? 'Above the net.'}</strong><span>{dates}{(preview || catalog) && <><br />{catalog?.tournament.venue ?? 'HBM Ground, Nambamvayal'}</>}</span></div>
+          <div className="booking-event"><strong>{catalog?.tournament.name ?? 'Above the net.'}</strong><span>{dates}{(preview || catalog) && <><br /><VenueLink venue={catalog?.tournament.venue ?? 'HBM Ground, Nambamvayal'} /></>}</span></div>
           <div className="booking-lines" aria-live="polite">
             {selected ? <p>{count} × {selected.name} {type === 'daily' ? 'daily ticket' : 'season pass'}<strong>{money.format(total)}</strong></p> : <p>Select your tickets to get started.</p>}
           </div>

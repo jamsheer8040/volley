@@ -4,7 +4,8 @@ import type { TicketSet } from './tickets.ts';
 // Positions are in pixels from the top left. The artwork is public/ticket-background.svg and src/ticket-background.pdf.
 export const ticketSize = { width: 560, height: 793.28 };
 export const qrArea = { x: 37.33, y: 294.5, side: 293.6 };
-export const venueArea = { x: 367, y: 635.5, width: 155.5, height: 73.5 };
+// Tapping the venue under the event name or the Location box opens the map.
+export const venueAreas = [{ x: 37.33, y: 167, width: 375, height: 25 }, { x: 367, y: 635.5, width: 155.5, height: 73.5 }];
 
 export type TicketFont = 'heading' | 'medium' | 'bold' | 'extraBold';
 export type TicketText = { value: string; x: number; y: number; size: number; font: TicketFont; color: string; spacing?: number };
@@ -26,7 +27,9 @@ export function ticketDates(dates: string[]) {
   return `${first.slice(0, 4) === last.slice(0, 4) ? shortDay(first) : longDay(first)} - ${longDay(last)}`;
 }
 
-export const mapLink = (venue: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(venue)}`;
+// HBM Ground has its own link from the organiser. Any other venue opens a map search for its name.
+export const mapLink = (venue: string) => /\bHBM\b/i.test(venue) ? 'https://maps.app.goo.gl/r7kKEPudH9VsnbWi9'
+  : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(venue)}`;
 
 export function ticketTexts({ booking, tickets, days, unitPricePaise, test }: TicketSet, index: number, { width, readable }: TextTools) {
   const texts: TicketText[] = [];

@@ -1,5 +1,6 @@
 import TicketSelector from './ticket-selector';
 import ThemeSwitch from './theme-switch';
+import VenueLink from './venue-link';
 import { hasAppSecret } from '../src/booking-keys.ts';
 import { readCatalog } from '../src/catalog.ts';
 import { orderTicketLimit } from '../src/hold-rules.ts';
@@ -37,7 +38,7 @@ export default async function Home() {
             <p className="hero-event">{tournament?.name ?? 'Volleyball Championship'}</p>
             <p className="hero-description">Big hits. Bigger moments.<br />Experience the game live.</p>
             {catalog !== null && <ul className="event-details" aria-label="Event details">
-              <li>▣ {dateRange}</li><li>♦ {tournament?.venue ?? 'HBM Ground, Nambamvayal'}</li>
+              <li>▣ {dateRange}</li><li>♦ <VenueLink venue={tournament?.venue ?? 'HBM Ground, Nambamvayal'} /></li>
             </ul>}
           </div>
           <div className="hero-art" role="img" aria-label="SASC All India Volley 2027 tournament logo set" />

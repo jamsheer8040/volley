@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { ticketDates, ticketTexts } from '../src/ticket-design.ts';
+import { mapLink, ticketDates, ticketTexts } from '../src/ticket-design.ts';
 import type { TicketSet } from '../src/tickets.ts';
 import test from 'node:test';
 import { hashPassword, verifyPassword } from '../src/password.ts';
@@ -49,4 +49,10 @@ test('ticket dates and texts fit the design', () => {
   for (const { value, x, size, spacing = 0 } of ticketTexts(set, 0, { width, readable: (text) => text })) {
     assert.ok(x + width(value, 0, size) + (value.length - 1) * spacing <= 528, value);
   }
+});
+
+test('the ticket opens the HBM Ground map link, or a search for another venue', () => {
+  assert.equal(mapLink('HBM Ground, Nambamvayal'), 'https://maps.app.goo.gl/r7kKEPudH9VsnbWi9');
+  assert.equal(mapLink('Hbm ground'), 'https://maps.app.goo.gl/r7kKEPudH9VsnbWi9');
+  assert.equal(mapLink('Town Hall'), 'https://www.google.com/maps/search/?api=1&query=Town%20Hall');
 });

@@ -17,6 +17,8 @@
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; }
 a { color: inherit; text-decoration: none; }
+.venue-link { display: inline-block; padding-block: 6px; margin-block: -6px; text-decoration: underline; text-underline-offset: 3px; }
+.venue-link::after { content: "\00a0↗"; }
 button { font: inherit; cursor: pointer; }
 button:disabled { cursor: default; }
 button:focus-visible, a:focus-visible, input:focus-visible + span { outline: 3px solid var(--grape); outline-offset: 3px; }
