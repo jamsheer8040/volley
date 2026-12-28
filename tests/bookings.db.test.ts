@@ -351,6 +351,22 @@ test('a daily ticket gets one entry, on its own date only', { skip }, async () =
   assert.equal((await admissions()).length, 1);
 });
 
+test('a ticket scanned at the wrong gate is not used and still works at its own gate', { skip }, async () => {
+  const [ticket] = await issue(daily());
+  const wrong = await scan(ticket.qr, { gate: ['Chair', 'Gallery'] });
+  assert.deepEqual([wrong.result, wrong.category], ['WRONG_GATE', 'VIP']);
+  assert.equal((await admissions()).length, 0);
+  assert.equal((await scan(ticket.qr, { gate: ['Chair'], date: '2099-01-01' })).result, 'WRONG_DAY');
+  assert.equal((await scan(ticket.qr, { gate: ['VIP'] })).result, 'ALLOWED');
+  assert.equal((await scan(ticket.qr, { gate: ['Chair'] })).result, 'ALREADY_USED');
+  const [pass] = await issue(...season());
+  assert.equal((await scan(pass.qr, { gate: ['Chair'] })).result, 'WRONG_GATE');
+  assert.equal((await scan(pass.qr, { gate: ['VIP'] })).result, 'ALLOWED');
+  for (const gate of [[], ['Balcony'], 'VIP']) {
+    assert.equal((await gateRoute(await asStaff(2, { method: 'QR', value: ticket.qr, requestId: randomUUID(), gate }))).status, 400);
+  }
+});
+
 test('a season pass gets one entry on each match day', { skip }, async () => {
   const [pass] = await issue(...season());
   const results = [];

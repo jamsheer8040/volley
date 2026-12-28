@@ -2,18 +2,22 @@ import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { allowAttempt, attemptsUsed } from './attempt-limit.ts';
 import { recordAudit } from './audit.ts';
 import { database, inTransaction } from './db.ts';
+import type { Category } from './inventory.ts';
 import { localDate } from './schedule.ts';
 import { testPaymentsEnabled } from './test-payments.ts';
 import { codeHash, qrHash } from './ticket-keys.ts';
 
-export type ScanResult = 'ALLOWED' | 'ALREADY_USED' | 'WRONG_DAY' | 'EXPIRED' | 'INVALID' | 'BLOCKED' | 'MANUAL_DISABLED' | 'TOO_MANY_CODES' | 'EVENT_DISABLED';
+export type ScanResult = 'ALLOWED' | 'ALREADY_USED' | 'WRONG_GATE' | 'WRONG_DAY' | 'EXPIRED' | 'INVALID' | 'BLOCKED' | 'MANUAL_DISABLED' | 'TOO_MANY_CODES' | 'EVENT_DISABLED';
 export type Scan = {
   result: ScanResult; category?: string; type?: 'daily' | 'season'; number?: string;
   // The person who booked. Others may hold the rest of the booking's tickets.
   name?: string; mobile?: string;
   admittedAt?: string; nextDate?: string; today: string;
 };
-export type ScanRequest = { staffId: number; method: 'QR' | 'CODE'; value: string; requestId: string };
+export type ScanRequest = { staffId: number; method: 'QR' | 'CODE'; value: string; requestId: string;
+  // The ticket types that enter at this phone's gate. Every type is accepted without it.
+  gate?: Category[];
+};
 
 const wrongCodeLimit = 20;
 const utc = (value: string) => value.replace(' ', 'T') + 'Z';
@@ -21,7 +25,7 @@ const utc = (value: string) => value.replace(' ', 'T') + 'Z';
 type Tournament = RowDataPacket & { id: number; timeZone: string; manualCode: number };
 type TicketRow = RowDataPacket & {
   id: string; holdId: string; status: 'VALID' | 'BLOCKED'; bookingStatus: string; method: string | null; number: string;
-  category: string; type: 'daily' | 'season'; tournamentId: number; kind: string; name: string; mobile: string;
+  category: Category; type: 'daily' | 'season'; tournamentId: number; kind: string; name: string; mobile: string;
 };
 
 export async function activeGate() {
@@ -102,6 +106,8 @@ async function redeem(connection: PoolConnection, ticketId: string, gate: { id: 
     if (next) return { result: 'WRONG_DAY', ...about, nextDate: next.date };
     return { result: days.at(-1)!.date < today ? 'EXPIRED' : 'WRONG_DAY', ...about };
   }
+  // Nothing is saved here, so the ticket still works at its own gate.
+  if (request.gate && !request.gate.includes(ticket.category)) return { result: 'WRONG_GATE', ...about };
   await connection.execute(`
     INSERT INTO admissions (ticket_id, match_day_id, entry_scope, staff_id, method, request_id, admitted_at)
     VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))

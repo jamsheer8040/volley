@@ -170,6 +170,10 @@ an approval. "Try this ticket again" repeats the same request, which returns the
 saved approval instead of refusing the ticket. Gate opening and closing times are
 shown on tickets but do not block a scan. Staff decide at the gate.
 
+Each phone chooses which ticket types enter at its gate, and remembers them until staff press **Change**. A valid
+ticket of another type shows "Wrong gate" with the gate to send the person to. That scan is not saved as an entry,
+so the ticket still works at the right gate. Tick every type on a phone that checks all of them.
+
 Each scan of a real ticket shows the name and mobile number of the person who booked,
 so staff can check them. The recent scan list and scan history leave them out.
 

@@ -3,17 +3,18 @@
 import jsQR from 'jsqr';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Scan, ScanResult } from '../../src/gate.ts';
+import { isCategory, ticketCategories, type Category } from '../../src/inventory.ts';
 import { welcomeText } from '../../src/welcome.ts';
 
 type Summary = {
   today: string; timeZone: string; manualCode: boolean; matchDay: boolean; entries: number;
   recent: { result: ScanResult; number: string | null; category: string | null; at: string }[];
 };
-type Attempt = { method: 'QR' | 'CODE'; value: string; requestId: string };
+type Attempt = { method: 'QR' | 'CODE'; value: string; requestId: string; gate: Category[] };
 type Outcome = { kind: 'scan'; scan: Scan } | { kind: 'offline'; attempt: Attempt };
 
 const titles: Record<ScanResult, string> = {
-  ALLOWED: 'Entry allowed', ALREADY_USED: 'Already used', WRONG_DAY: 'Wrong match day', EXPIRED: 'Expired',
+  ALLOWED: 'Entry allowed', ALREADY_USED: 'Already used', WRONG_GATE: 'Wrong gate', WRONG_DAY: 'Wrong match day', EXPIRED: 'Expired',
   INVALID: 'Invalid ticket', BLOCKED: 'Ticket blocked', MANUAL_DISABLED: 'Manual codes are off', TOO_MANY_CODES: 'Too many wrong codes',
   EVENT_DISABLED: 'Test event disabled',
 };
@@ -94,6 +95,10 @@ export default function Scanner() {
   const paused = useRef(true);
   const last = useRef({ value: '', until: 0 });
   const sayNames = useRef(true);
+  // The ticket types that enter at this gate. Scanning starts only after staff choose them.
+  const gate = useRef<Category[]>([]);
+  const [gateTypes, setGateTypes] = useState<Category[]>([]);
+  const [choosing, setChoosing] = useState(false);
   const [namesOn, setNamesOn] = useState(true);
   const [signedIn, setSignedIn] = useState<boolean>();
   const [summary, setSummary] = useState<Summary>();
@@ -107,12 +112,28 @@ export default function Scanner() {
   useEffect(() => {
     try { sayNames.current = localStorage.getItem('scan-say-names') !== 'off'; } catch { /* Keep it on. */ }
     setNamesOn(sayNames.current);
+    try {
+      const saved = (localStorage.getItem('scan-gate') ?? '').split(',').filter(isCategory);
+      gate.current = saved;
+      setGateTypes(saved);
+    } catch { /* Staff choose it again. */ }
     window.speechSynthesis?.getVoices();
   }, []);
   function switchNames(on: boolean) {
     sayNames.current = on;
     setNamesOn(on);
     try { localStorage.setItem('scan-say-names', on ? 'on' : 'off'); } catch { /* It stays until the page closes. */ }
+  }
+
+  function saveGate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const chosen = new FormData(event.currentTarget).getAll('gate').filter(isCategory);
+    if (!chosen.length) { setError('Choose at least one ticket type for this gate.'); return; }
+    gate.current = chosen;
+    setGateTypes(chosen);
+    setChoosing(false);
+    setError('');
+    try { localStorage.setItem('scan-gate', chosen.join(',')); } catch { /* It stays until the page closes. */ }
   }
 
   const fail = useCallback((failure: unknown) => {
@@ -162,7 +183,7 @@ export default function Scanner() {
         // The ticket just checked may still be in view, so ignore it briefly.
         if (found?.data && !(found.data === last.current.value && Date.now() < last.current.until)) {
           last.current = { value: found.data, until: Infinity };
-          void sendLatest.current({ method: 'QR', value: found.data.slice(0, 500), requestId: crypto.randomUUID() });
+          void sendLatest.current({ method: 'QR', value: found.data.slice(0, 500), requestId: crypto.randomUUID(), gate: gate.current });
         }
       }
       timer = window.setTimeout(look, 120);
@@ -221,7 +242,7 @@ export default function Scanner() {
     const form = event.currentTarget;
     const value = String(new FormData(form).get('code')).replace(/\s/g, '').toUpperCase();
     form.reset();
-    void send({ method: 'CODE', value, requestId: crypto.randomUUID() });
+    void send({ method: 'CODE', value, requestId: crypto.randomUUID(), gate: gate.current });
   }
 
   const time = (at: string) => new Date(at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: summary?.timeZone });
@@ -240,8 +261,21 @@ export default function Scanner() {
           <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
           <button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         </form>
-      ) : summary && (
+      ) : summary && (choosing || !gateTypes.length ? (
+        <form className="scan-form" onSubmit={saveGate}>
+          <fieldset className="scan-gates">
+            <legend>Which tickets enter at this gate?</legend>
+            {ticketCategories.map((category) => (
+              <label key={category}><input type="checkbox" name="gate" value={category} defaultChecked={gateTypes.includes(category)} /> {category}</label>
+            ))}
+          </fieldset>
+          <p>Other tickets show &quot;Wrong gate&quot; and are not used up. Tick more than one if they share this gate.</p>
+          <button type="submit">Save gate</button>
+        </form>
+      ) : (
         <>
+          <p className="scan-gate"><span>This gate <strong>{gateTypes.join(' + ')}</strong></span>
+            <button type="button" className="scan-plain" onClick={() => { setCameraOn(false); setError(''); setChoosing(true); }}>Change</button></p>
           <p className="scan-day"><strong>{dayText(summary.today)}</strong> {summary.matchDay ? <>· {summary.entries} entered today</> : <b>· No match today</b>}</p>
           <div className="scan-camera">
             {cameraOn ? <><video ref={video} muted playsInline /><span className="scan-frame" aria-hidden="true" /></>
@@ -263,14 +297,16 @@ export default function Scanner() {
             ))}
           </ul> : <p>No scans yet.</p>}
         </>
-      )}
+      ))}
       {(checking || outcome) && (
-        <section className="scan-result" data-state={checking ? 'checking' : scan?.result === 'ALLOWED' ? 'good' : outcome?.kind === 'offline' ? 'offline' : 'bad'} role="alert">
+        <section className="scan-result" data-state={checking ? 'checking' : scan?.result === 'ALLOWED' ? 'good' : scan?.result === 'WRONG_GATE' ? 'gate' : outcome?.kind === 'offline' ? 'offline' : 'bad'} role="alert">
           {checking ? <h2>Checking…</h2> : scan ? (
             <>
-              <span className="scan-icon" aria-hidden="true">{scan.result === 'ALLOWED' ? '✓' : '✕'}</span>
+              <span className="scan-icon" aria-hidden="true">{scan.result === 'ALLOWED' ? '✓' : scan.result === 'WRONG_GATE' ? '➜' : '✕'}</span>
               <h2>{titles[scan.result]}</h2>
-              {scan.category && <p className="scan-category">{scan.category}</p>}
+              {scan.result === 'WRONG_GATE' && <p>Do not let in here. Send to</p>}
+              {scan.category && <p className="scan-category">{scan.category}{scan.result === 'WRONG_GATE' && ' gate'}</p>}
+              {scan.result === 'WRONG_GATE' && <p>The ticket is not used and still works there.</p>}
               {scan.type && <p>{scan.type === 'daily' ? 'Daily ticket' : 'Season pass'} · {scan.number}</p>}
               {scan.name && <p className="scan-person"><small>Booked by</small><strong>{scan.name}</strong><span>{scan.mobile}</span></p>}
               {scan.result === 'ALREADY_USED' && scan.admittedAt && <p>Entered {new Date(scan.admittedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: summary?.timeZone })}</p>}
