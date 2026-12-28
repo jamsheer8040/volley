@@ -181,7 +181,8 @@ export default function Scanner() {
         const side = Math.min(source.videoWidth, source.videoHeight);
         canvas.width = canvas.height = Math.min(side, 640);
         context.drawImage(source, (source.videoWidth - side) / 2, (source.videoHeight - side) / 2, side, side, 0, 0, canvas.width, canvas.height);
-        const found = jsQR(context.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, { inversionAttempts: 'dontInvert' });
+        // Some phones show the ticket with inverted colours, so look for a white code on black too.
+        const found = jsQR(context.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, { inversionAttempts: 'attemptBoth' });
         // The ticket just checked may still be in view, so ignore it briefly.
         if (found?.data && !(found.data === last.current.value && Date.now() < last.current.until)) {
           last.current = { value: found.data, until: Infinity };
