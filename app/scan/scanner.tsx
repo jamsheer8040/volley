@@ -8,6 +8,8 @@ import { welcomeText } from '../../src/welcome.ts';
 
 type Summary = {
   today: string; timeZone: string; manualCode: boolean; matchDay: boolean; entries: number;
+  // Set by an admin on the account. The phone chooses only when this is null.
+  gate: Category[] | null;
   recent: { result: ScanResult; number: string | null; category: string | null; at: string }[];
 };
 type Attempt = { method: 'QR' | 'CODE'; value: string; requestId: string; gate: Category[] };
@@ -261,7 +263,7 @@ export default function Scanner() {
           <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
           <button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         </form>
-      ) : summary && (choosing || !gateTypes.length ? (
+      ) : summary && (!summary.gate && (choosing || !gateTypes.length) ? (
         <form className="scan-form" onSubmit={saveGate}>
           <fieldset className="scan-gates">
             <legend>Which tickets enter at this gate?</legend>
@@ -274,8 +276,8 @@ export default function Scanner() {
         </form>
       ) : (
         <>
-          <p className="scan-gate"><span>This gate <strong>{gateTypes.join(' + ')}</strong></span>
-            <button type="button" className="scan-plain" onClick={() => { setCameraOn(false); setError(''); setChoosing(true); }}>Change</button></p>
+          <p className="scan-gate"><span>This gate <strong>{(summary.gate ?? gateTypes).join(' + ')}</strong></span>
+            {summary.gate ? <small>Set by admin</small> : <button type="button" className="scan-plain" onClick={() => { setCameraOn(false); setError(''); setChoosing(true); }}>Change</button>}</p>
           <p className="scan-day"><strong>{dayText(summary.today)}</strong> {summary.matchDay ? <>· {summary.entries} entered today</> : <b>· No match today</b>}</p>
           <div className="scan-camera">
             {cameraOn ? <><video ref={video} muted playsInline /><span className="scan-frame" aria-hidden="true" /></>

@@ -367,6 +367,28 @@ test('a ticket scanned at the wrong gate is not used and still works at its own 
   }
 });
 
+test('a gate set on the scanner account wins over the phone', { skip }, async () => {
+  const [ticket] = await issue(daily());
+  assert.equal((await createStaff(1, 'chair@example.test', 'ISSUER', ['Chair'])).status, 400);
+  assert.equal((await createStaff(1, 'chair@example.test', 'SCANNER', ['Balcony'])).status, 400);
+  assert.equal((await createStaff(1, 'chair@example.test', 'SCANNER', ['VIP', 'Chair', 'Chair'])).status, 201);
+  const account = async () => (await listStaff()).find(({ email }) => email === 'chair@example.test')!;
+  const { id, gate } = await account();
+  assert.deepEqual(gate, ['Chair', 'VIP']);
+  const post = async (over = {}) => (await onClock(dates[0], async () =>
+    (await gateRoute(await asStaff(id, { method: 'QR', value: ticket.qr, requestId: randomUUID(), ...over }))).json())).result;
+  assert.equal((await staffChange(await asStaff(1, { id, change: 'gate', gate: ['Chair'] }))).status, 200);
+  assert.deepEqual((await getStaff(await asStaff(id)))?.gate, ['Chair']);
+  assert.equal(await post({ gate: ['VIP'] }), 'WRONG_GATE');
+  assert.equal(await post(), 'WRONG_GATE');
+  assert.equal((await updateStaff(1, id, 'gate', 'VIP')).status, 400);
+  assert.equal((await updateStaff(1, 1, 'gate', ['VIP'])).status, 403);
+  assert.equal((await updateStaff(1, id, 'gate', [])).status, 200);
+  assert.equal((await account()).gate, null);
+  assert.equal(await post({ gate: ['Chair'] }), 'WRONG_GATE');
+  assert.equal(await post({ gate: ['VIP'] }), 'ALLOWED');
+});
+
 test('a season pass gets one entry on each match day', { skip }, async () => {
   const [pass] = await issue(...season());
   const results = [];

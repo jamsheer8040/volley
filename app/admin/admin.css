@@ -193,3 +193,9 @@
   .admin-shell option:disabled { opacity: .5; cursor: default; }
   .admin-shell option::checkmark { order: 1; margin-left: auto; }
 }
+.gate-choice { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 0; padding: 0; border: 0; }
+.gate-choice legend { margin-bottom: 8px; font-size: 14px; font-weight: 700; }
+.gate-choice label { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.gate-choice input { width: 20px; height: 20px; margin: 0; accent-color: var(--grape); }
+.gate-choice small { flex: 1 1 100%; color: var(--text-muted); }
+.gate-form { flex: 1 1 100%; grid-column: 1 / -1; display: grid; justify-items: start; gap: 12px; padding: 14px; border-radius: 12px; background: var(--grape-soft); }

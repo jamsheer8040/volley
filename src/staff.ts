@@ -2,9 +2,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
 import { allowAttempt } from './attempt-limit.ts';
 import { database } from './db.ts';
+import { isCategory, type Category } from './inventory.ts';
 
 export type StaffRole = 'SUPER_ADMIN' | 'ADMIN' | 'SCANNER' | 'ISSUER';
 export const isAdmin = (role?: StaffRole) => role === 'ADMIN' || role === 'SUPER_ADMIN';
+// The ticket types an account may let in, or null when the phone chooses.
+export const readGate = (gate: string | null): Category[] | null => gate ? gate.split(',').filter(isCategory) : null;
 export interface StaffAccount extends RowDataPacket {
   id: number;
   role: StaffRole;
@@ -42,11 +45,11 @@ export async function createSession(staffId: number) {
 export async function getStaff(request: Request) {
   const token = sessionToken(request);
   if (!token) return undefined;
-  const [[staff]] = await database().execute<(RowDataPacket & { id: number; role: StaffRole })[]>(`
-    SELECT staff.id, staff.role FROM staff_sessions JOIN staff ON staff.id = staff_sessions.staff_id
+  const [[staff]] = await database().execute<(RowDataPacket & { id: number; role: StaffRole; gate: string | null })[]>(`
+    SELECT staff.id, staff.role, IF(staff.role = 'SCANNER', staff.gate, NULL) AS gate FROM staff_sessions JOIN staff ON staff.id = staff_sessions.staff_id
     WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP() AND staff.active
   `, [digest(token)]);
-  return staff;
+  return staff && { id: staff.id, role: staff.role, gate: readGate(staff.gate) };
 }
 
 export async function revokeSession(request: Request) {
