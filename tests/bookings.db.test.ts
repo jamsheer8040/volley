@@ -19,7 +19,7 @@ import { PUT as inventoryRoute } from '../app/api/admin/inventory/route.ts';
 import { GET as daysRoute } from '../app/api/admin/match-days/route.ts';
 import { ticketPdf } from '../src/ticket-pdf.ts';
 import { readTickets } from '../src/tickets.ts';
-import { printTickets, type PrintChoice } from '../src/ticket-print.ts';
+import { listPrintable, printTickets, type PrintChoice } from '../src/ticket-print.ts';
 import { GET as printRoute } from '../app/api/admin/print/route.ts';
 import { PDFDocument } from 'pdf-lib';
 import { codeHash, qrHash, ticketCode, ticketQrToken } from '../src/ticket-keys.ts';
@@ -444,7 +444,7 @@ test('tickets print in number order with 1, 2 or 4 on an A4 page', { skip }, asy
   const later = await issue({ ...daily(3), type: 'daily', date: dates[1] }, guest({ expectedDates: [dates[1]] }));
   await database().query("UPDATE tickets SET status = 'BLOCKED' WHERE serial = ?", [blocked.serial]);
   const print = async (over: Partial<PrintChoice> = {}) => {
-    const result = await printTickets(1, { perPage: 1, date: null, category: null, from: null, to: null, ...over });
+    const result = await printTickets(1, { perPage: 1, date: null, category: null, from: null, to: null, serials: null, ...over });
     if ('error' in result) return result.error;
     const pages = (await PDFDocument.load(result.pdf!)).getPages();
     return [result.count, result.first, result.last, pages.length, pages[0].getWidth() > pages[0].getHeight()];
@@ -456,11 +456,19 @@ test('tickets print in number order with 1, 2 or 4 on an A4 page', { skip }, asy
   assert.deepEqual(await print({ from: 8042, to: 8045 }), [3, 8042, 8045, 3, false]);
   assert.equal(await print({ category: 'Chair' }), 'No tickets match this choice.');
 
+  // Tickets picked one by one, from any day, still come out in number order.
+  const chosen = [later[2].serial, 8041, blocked.serial, 9999];
+  assert.deepEqual(await print({ serials: chosen, date: dates[0], perPage: 2 }), [2, 8041, later[2].serial, 1, true]);
+  assert.equal(await print({ serials: [blocked.serial] }), 'These numbers have no valid ticket.');
+  assert.deepEqual((await listPrintable({ date: dates[1], category: 'VIP' })).map(({ serial, mobile }) => [serial, mobile]), [pass, ...later].map(({ serial }) => [serial, '0000']));
+
   const get = async (id: number, query: string) => printRoute(new Request('http://localhost:3000/api?' + query, { headers: { cookie: 'courtside_staff=' + await createSession(id) } }));
   assert.equal((await get(2, 'perPage=4')).status, 403);
-  for (const bad of ['perPage=3', 'perPage=4&date=x', 'perPage=4&category=Sofa', 'perPage=4&from=80a', 'perPage=4&from=9&to=8']) assert.equal((await get(1, bad)).status, 400, bad);
+  for (const bad of ['perPage=3', 'perPage=4&date=x', 'perPage=4&category=Sofa', 'perPage=4&from=80a', 'perPage=4&from=9&to=8', 'perPage=4&serials=', 'perPage=4&serials=8041,x', 'list&date=x']) assert.equal((await get(1, bad)).status, 400, bad);
   const good = await get(1, 'perPage=4&date=&category=&from=&to=');
   assert.deepEqual([good.status, good.headers.get('cache-control'), JSON.parse(good.headers.get('x-tickets')!).count], [200, 'private, no-store', 6]);
+  assert.equal(JSON.parse((await get(1, 'perPage=4&serials=8041,8043,9001-9003')).headers.get('x-tickets')!).missing, '8043, 9001-9003');
+  assert.equal((await (await get(1, 'list&date=&category=')).json()).tickets.length, 6);
 });
 
 test('a season pass gets one entry on each match day', { skip }, async () => {

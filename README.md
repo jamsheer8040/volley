@@ -184,7 +184,7 @@ again, enter the ticked numbers under **Save entries from paper**, or those tick
 customer details, so destroy them after the event.
 
 **Print tickets** in the admin makes an A4 PDF with 1, 2 or 4 tickets on a page, always in number order, with lines to cut
-along. Choose a match day, a category or a range of numbers. One file holds up to 400 tickets.
+along. **Auto** prints a match day, a category or a range of numbers. **Manual** prints only the numbers staff tick or type. One file holds up to 400 tickets.
 
 Each scan of a real ticket shows the name and mobile number of the person who booked,
 so staff can check them. The recent scan list and scan history leave them out.

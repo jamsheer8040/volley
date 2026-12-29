@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { parseSerials, writeSerials } from '../src/serials.ts';
 import { mapLink, ticketDates, ticketTexts } from '../src/ticket-design.ts';
 import type { TicketSet } from '../src/tickets.ts';
 import test from 'node:test';
@@ -57,4 +58,11 @@ test('the ticket opens the HBM Ground map link, or a search for another venue', 
   assert.equal(mapLink('HBM Ground, Nambamvayal'), 'https://maps.app.goo.gl/r7kKEPudH9VsnbWi9');
   assert.equal(mapLink('Hbm ground'), 'https://maps.app.goo.gl/r7kKEPudH9VsnbWi9');
   assert.equal(mapLink('Town Hall'), 'https://www.google.com/maps/search/?api=1&query=Town%20Hall');
+});
+
+test('ticket numbers can be typed as a list with ranges', () => {
+  assert.deepEqual(parseSerials(' 8045, 8041 8050 - 8052,8041'), [8041, 8045, 8050, 8051, 8052]);
+  assert.deepEqual(parseSerials(''), []);
+  for (const bad of ['80a', '8042-8041', '1-999999999', '8041--8043', '-5']) assert.equal(parseSerials(bad), null, bad);
+  assert.equal(writeSerials([8045, 8041, 8042, 8050, 8051, 8052]), '8041, 8042, 8045, 8050-8052');
 });

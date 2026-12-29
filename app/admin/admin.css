@@ -206,6 +206,22 @@
 .print-sheet { display: grid; gap: 4px; width: 71px; height: 100px; background: #fff; border: 1px solid var(--field-line); padding: 4px; }
 .print-sheet.is-wide { width: 100px; height: 71px; }
 .print-sheet i { display: grid; place-items: center; background: var(--grape); color: #fff; font-size: 12px; font-style: normal; font-weight: 800; }
+.print-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.print-modes label { display: flex; align-items: center; gap: 12px; border: 1px solid var(--field-line); border-radius: 12px; cursor: pointer; padding: 12px 14px; }
+.print-modes label:has(:checked) { background: var(--grape-soft); border-color: var(--grape); }
+.print-modes small { display: block; color: var(--text-muted); font-weight: 500; }
+.print-preview { display: flex; flex-wrap: wrap; align-items: end; gap: 14px; }
+.print-preview figure { display: grid; justify-items: center; gap: 6px; margin: 0; }
+.print-preview figcaption { color: var(--text-muted); font-size: 13px; }
+.print-preview .print-sheet { width: 92px; height: 130px; }
+.print-preview .print-sheet.is-wide { width: 130px; height: 92px; }
+.print-pick { max-height: 340px; overflow-y: auto; border: 1px solid var(--field-line); border-radius: 10px; list-style: none; margin: 0; padding: 0 12px; }
+.print-pick li + li { border-top: 1px solid var(--line); }
+.print-pick label { display: flex; align-items: center; gap: 12px; cursor: pointer; padding: 9px 0; }
+.print-pick input[type="checkbox"] { flex: none; width: 20px; height: 20px; accent-color: var(--grape); }
+.print-pick strong { flex: none; min-width: 46px; font-size: 16px; }
+.print-pick span { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.print-pick small { display: block; color: var(--text-muted); }
 .tick-box { display: inline-grid; place-items: center; vertical-align: middle; width: 20px; height: 20px; border: 1.5px solid var(--text); border-radius: 4px; font-weight: 800; }
 .gate-sheet tbody th { font-size: 17px; font-weight: 800; }
 .gate-sheet td:nth-child(3) { min-width: 140px; white-space: normal; overflow-wrap: anywhere; }
