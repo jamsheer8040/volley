@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import fontkit from '@pdf-lib/fontkit';
-import { PDFDocument, PDFString, degrees, rgb, type PDFFont } from 'pdf-lib';
+import { PDFDocument, PDFString, concatTransformationMatrix, degrees, popGraphicsState, pushGraphicsState, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import QRCode from 'qrcode';
 import { mapLink, qrArea, ticketSize, ticketTexts, venueAreas, type TicketFont } from './ticket-design.ts';
 import type { TicketSet } from './tickets.ts';
@@ -11,16 +11,16 @@ const files: Record<TicketFont, string> = {
   bold: 'hanken-grotesk/files/hanken-grotesk-latin-700-normal.woff', extraBold: 'hanken-grotesk/files/hanken-grotesk-latin-800-normal.woff',
 };
 const point = 0.75; // The layout is in pixels, a PDF in points.
+const width = ticketSize.width * point, height = ticketSize.height * point; // A5
 
 // The fonts only cover Latin letters. Returns '' when nothing readable would be left.
-function printable(font: PDFFont, text: string) {
-  const known = new Set(font.getCharacterSet());
+function printable(known: Set<number>, text: string) {
   const kept = [...text.normalize('NFC').replace(/\s+/g, ' ')].filter((char) => known.has(char.codePointAt(0)!)).join('').trim();
   return /[A-Za-z0-9]/.test(kept) ? kept : '';
 }
 
-export async function ticketPdf(set: TicketSet) {
-  const { booking, tickets } = set;
+// A new PDF, and a function that draws one ticket at the bottom left of a page.
+async function ticketDocument() {
   const pdf = await PDFDocument.create();
   pdf.registerFontkit(fontkit);
   const [background] = await pdf.embedPdf(await readFile(join(process.cwd(), 'src/ticket-background.pdf')));
@@ -28,24 +28,27 @@ export async function ticketPdf(set: TicketSet) {
   for (const font of Object.keys(files) as TicketFont[]) {
     fonts[font] = await pdf.embedFont(await readFile(join(process.cwd(), 'node_modules/@fontsource', files[font])), { subset: true });
   }
+  const known = new Set(fonts.bold.getCharacterSet());
   const tools = {
     width: (value: string, font: TicketFont, size: number) => fonts[font].widthOfTextAtSize(value, size),
-    readable: (value: string) => printable(fonts.bold, value),
+    readable: (value: string) => printable(known, value),
   };
-  const width = ticketSize.width * point, height = ticketSize.height * point;
   const color = (hex: string) => rgb(...[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255) as [number, number, number]);
-  pdf.setTitle(`${printable(fonts.bold, booking.tournament) || 'Volleyball'} tickets ${booking.reference}`);
+  const setTitle = (event: string, name: string) => pdf.setTitle(`${printable(known, event) || 'Volleyball'} tickets ${name}`);
 
-  for (const [index, ticket] of tickets.entries()) {
-    const page = pdf.addPage([width, height]); // A5
+  const draw = (page: PDFPage, set: TicketSet, index: number) => {
     page.drawPage(background, { x: 0, y: 0, width, height });
 
-    const { modules } = QRCode.create(ticket.qr, { errorCorrectionLevel: 'M' });
+    const { modules } = QRCode.create(set.tickets[index].qr, { errorCorrectionLevel: 'M' });
     const cell = qrArea.side * point / modules.size;
     let path = '';
     for (let row = 0; row < modules.size; row++) {
       for (let column = 0; column < modules.size; column++) {
-        if (modules.get(row, column)) path += `M${column * cell} ${row * cell}h${cell}v${cell}h${-cell}z`;
+        // Dark squares next to each other become one shape, which keeps the file small.
+        const start = column;
+        while (column < modules.size && modules.get(row, column)) column++;
+        const wide = (column - start) * cell;
+        if (wide) path += `M${start * cell} ${row * cell}h${wide}v${cell}h${-wide}z`;
       }
     }
     page.drawSvgPath(path, { x: qrArea.x * point, y: height - qrArea.y * point, color: rgb(0, 0, 0) });
@@ -59,7 +62,18 @@ export async function ticketPdf(set: TicketSet) {
         along += tools.width(piece, font, size) + (spacing ?? 0);
       }
     }
+  };
+  return { pdf, draw, setTitle };
+}
 
+// The customer's own file, with one ticket on each A5 page.
+export async function ticketPdf(set: TicketSet) {
+  const { booking, tickets } = set;
+  const { pdf, draw, setTitle } = await ticketDocument();
+  setTitle(booking.tournament, booking.reference);
+  for (const index of tickets.keys()) {
+    const page = pdf.addPage([width, height]);
+    draw(page, set, index);
     for (const area of venueAreas) {
       const link = pdf.context.register(pdf.context.obj({
         Type: 'Annot', Subtype: 'Link', Border: [0, 0, 0], A: { Type: 'Action', S: 'URI', URI: PDFString.of(mapLink(booking.venue)) },
@@ -69,4 +83,34 @@ export async function ticketPdf(set: TicketSet) {
     }
   }
   return await pdf.save();
+}
+
+export type PerPage = 1 | 2 | 4;
+export type PrintTicket = { set: TicketSet; index: number };
+// Home printers leave the outer few millimetres of the paper empty, so the tickets stay inside a margin.
+const a4 = { short: 595.28, long: 841.89 }, margin = 16, gap = 16;
+
+// A4 pages for the office printer: one ticket, two side by side, or two rows of two, with lines to cut along.
+export async function ticketSheets(tickets: PrintTicket[], perPage: PerPage) {
+  const { pdf, draw, setTitle } = await ticketDocument();
+  setTitle(tickets[0].set.booking.tournament, 'to print');
+  const columns = perPage === 1 ? 1 : 2, rows = perPage === 4 ? 2 : 1;
+  const [pageWidth, pageHeight] = perPage === 2 ? [a4.long, a4.short] : [a4.short, a4.long];
+  const scale = Math.min((pageWidth - 2 * margin - (columns - 1) * gap) / columns / width, (pageHeight - 2 * margin - (rows - 1) * gap) / rows / height);
+  const left = (pageWidth - columns * width * scale - (columns - 1) * gap) / 2, bottom = (pageHeight - rows * height * scale - (rows - 1) * gap) / 2;
+  const cut = { thickness: 0.5, color: rgb(0.6, 0.6, 0.6), dashArray: [4, 4] };
+  for (let first = 0; first < tickets.length; first += perPage) {
+    // A big file takes a while, so let gate scans and sales through after every page.
+    await new Promise(setImmediate);
+    const page = pdf.addPage([pageWidth, pageHeight]);
+    for (const [place, { set, index }] of tickets.slice(first, first + perPage).entries()) {
+      const x = left + (place % columns) * (width * scale + gap), y = bottom + (rows - 1 - Math.floor(place / columns)) * (height * scale + gap);
+      page.pushOperators(pushGraphicsState(), concatTransformationMatrix(scale, 0, 0, scale, x, y));
+      draw(page, set, index);
+      page.pushOperators(popGraphicsState());
+    }
+    if (columns === 2) page.drawLine({ start: { x: pageWidth / 2, y: 0 }, end: { x: pageWidth / 2, y: pageHeight }, ...cut });
+    if (rows === 2) page.drawLine({ start: { x: 0, y: pageHeight / 2 }, end: { x: pageWidth, y: pageHeight / 2 }, ...cut });
+  }
+  return await pdf.save({ objectsPerTick: 10 });
 }

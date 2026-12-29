@@ -200,6 +200,12 @@
 .gate-choice small { flex: 1 1 100%; color: var(--text-muted); }
 .gate-form { flex: 1 1 100%; grid-column: 1 / -1; display: grid; justify-items: start; gap: 12px; padding: 14px; border-radius: 12px; background: var(--grape-soft); }
 .admin-shell textarea { width: 100%; border: 1px solid var(--field-line); border-radius: 8px; padding: 10px; color: var(--text); background: white; font: inherit; resize: vertical; }
+.print-layouts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.print-layouts label { display: grid; grid-template-rows: 104px auto; justify-items: center; align-items: center; gap: 10px; border: 1px solid var(--field-line); border-radius: 12px; cursor: pointer; padding: 14px; }
+.print-layouts label:has(:checked) { background: var(--grape-soft); border-color: var(--grape); }
+.print-sheet { display: grid; gap: 4px; width: 71px; height: 100px; background: #fff; border: 1px solid var(--field-line); padding: 4px; }
+.print-sheet.is-wide { width: 100px; height: 71px; }
+.print-sheet i { display: grid; place-items: center; background: var(--grape); color: #fff; font-size: 12px; font-style: normal; font-weight: 800; }
 .tick-box { display: inline-grid; place-items: center; vertical-align: middle; width: 20px; height: 20px; border: 1.5px solid var(--text); border-radius: 4px; font-weight: 800; }
 .gate-sheet tbody th { font-size: 17px; font-weight: 800; }
 .gate-sheet td:nth-child(3) { min-width: 140px; white-space: normal; overflow-wrap: anywhere; }

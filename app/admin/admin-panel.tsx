@@ -10,6 +10,7 @@ import GateListPanel from './gate-list-panel';
 import IssuePanel from './issue-panel';
 import PaymentSettingsPanel from './payment-settings-panel';
 import { formatDate, request, RequestError } from './request.ts';
+import PrintPanel from './print-panel';
 import StaffPanel from './staff-panel';
 
 type Tournament = { id: number; name: string; venue: string; time_zone: string; start_date: string; end_date: string };
@@ -21,7 +22,7 @@ type Role = 'SUPER_ADMIN' | 'ADMIN' | 'SCANNER' | 'ISSUER';
 const isAdmin = (role?: Role) => role === 'ADMIN' || role === 'SUPER_ADMIN';
 const staffApi = '/api/staff/session';
 const adminApi = '/api/admin';
-const tabs = { bookings: 'Bookings', issue: 'Issue tickets', gateList: 'Gate list', staff: 'Staff accounts', payments: 'Payment settings', setup: 'Tournament setup' };
+const tabs = { bookings: 'Bookings', issue: 'Issue tickets', print: 'Print tickets', gateList: 'Gate list', staff: 'Staff accounts', payments: 'Payment settings', setup: 'Tournament setup' };
 type Tab = keyof typeof tabs;
 
 async function loadAdmin(event: 'live' | 'real' = 'live'): Promise<AdminData> {
@@ -215,6 +216,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
               onClick={() => void run(async () => { const next = await loadAdmin(key); setDate(''); setChoice(key); setData(next); })}>{event.name}<small>{key === 'live' ? 'On the website now' : 'Hidden until you switch'}</small></button>)}
           </div>}
           {tab === 'payments' && <PaymentSettingsPanel key={data.tournament.id} event={data.tournament.id} live={choice === 'live'} busy={busy} run={run} setNotice={setNotice} />}
+          {tab === 'print' && <PrintPanel busy={busy} run={run} />}
           {tab === 'gateList' && <GateListPanel busy={busy} run={run} setNotice={setNotice} />}
           {tab === 'staff' && <StaffPanel busy={busy} run={run} setNotice={setNotice} />}
           {tab === 'setup' && <>
