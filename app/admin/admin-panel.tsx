@@ -6,6 +6,7 @@ import { ticketCategories, type Category } from '../../src/inventory.ts';
 import BookingsPanel from './bookings-panel';
 import DayChanges, { type MatchDay } from './day-changes';
 import EventPanel from './event-panel';
+import GateListPanel from './gate-list-panel';
 import IssuePanel from './issue-panel';
 import PaymentSettingsPanel from './payment-settings-panel';
 import { formatDate, request, RequestError } from './request.ts';
@@ -20,7 +21,7 @@ type Role = 'SUPER_ADMIN' | 'ADMIN' | 'SCANNER' | 'ISSUER';
 const isAdmin = (role?: Role) => role === 'ADMIN' || role === 'SUPER_ADMIN';
 const staffApi = '/api/staff/session';
 const adminApi = '/api/admin';
-const tabs = { bookings: 'Bookings', issue: 'Issue tickets', staff: 'Staff accounts', payments: 'Payment settings', setup: 'Tournament setup' };
+const tabs = { bookings: 'Bookings', issue: 'Issue tickets', gateList: 'Gate list', staff: 'Staff accounts', payments: 'Payment settings', setup: 'Tournament setup' };
 type Tab = keyof typeof tabs;
 
 async function loadAdmin(event: 'live' | 'real' = 'live'): Promise<AdminData> {
@@ -214,6 +215,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
               onClick={() => void run(async () => { const next = await loadAdmin(key); setDate(''); setChoice(key); setData(next); })}>{event.name}<small>{key === 'live' ? 'On the website now' : 'Hidden until you switch'}</small></button>)}
           </div>}
           {tab === 'payments' && <PaymentSettingsPanel key={data.tournament.id} event={data.tournament.id} live={choice === 'live'} busy={busy} run={run} setNotice={setNotice} />}
+          {tab === 'gateList' && <GateListPanel busy={busy} run={run} setNotice={setNotice} />}
           {tab === 'staff' && <StaffPanel busy={busy} run={run} setNotice={setNotice} />}
           {tab === 'setup' && <>
           {data.live && <EventPanel live={data.live} real={data.real} superAdmin={role === 'SUPER_ADMIN'} busy={busy} run={run} setNotice={setNotice}

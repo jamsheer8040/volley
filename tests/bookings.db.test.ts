@@ -20,6 +20,8 @@ import { GET as daysRoute } from '../app/api/admin/match-days/route.ts';
 import { ticketPdf } from '../src/ticket-pdf.ts';
 import { readTickets } from '../src/tickets.ts';
 import { codeHash, qrHash, ticketCode, ticketQrToken } from '../src/ticket-keys.ts';
+import { gateList, gateListCsv, savePaperEntries } from '../src/gate-list.ts';
+import { GET as gateListRoute, POST as paperRoute } from '../app/api/admin/gate-list/route.ts';
 import { gateSummary, scanTicket, setManualCode, type ScanRequest } from '../src/gate.ts';
 import { csvCell, exportBookings, findBookings, readOfficeBooking, resolvePayment, setTicketBlocked, ticketLink } from '../src/office.ts';
 import { createStaff, listStaff, updateStaff } from '../src/staff-accounts.ts';
@@ -120,7 +122,7 @@ beforeEach(async () => {
   if (!url) return;
   for (const table of ['admissions', 'scan_attempts', 'audit_log', 'attempt_limits', 'tickets', 'payments', 'bookings']) await database().query('DELETE FROM ??', [table]);
   orders.clear();
-  await database().query("UPDATE tournaments SET manual_code_enabled = FALSE, order_mode = 'ONLINE'");
+  await database().query("UPDATE tournaments SET manual_code_enabled = FALSE, order_mode = 'ONLINE', next_serial = serial_start");
   Object.assign(process.env, { TEST_PAYMENTS_ENABLED: 'true', APP_ORIGIN: 'http://localhost:3000' });
   await database().query('DELETE FROM checkout_holds');
   await database().query('DELETE FROM staff WHERE id > 2');
@@ -387,6 +389,50 @@ test('a gate set on the scanner account wins over the phone', { skip }, async ()
   assert.equal((await account()).gate, null);
   assert.equal(await post({ gate: ['Chair'] }), 'WRONG_GATE');
   assert.equal(await post({ gate: ['VIP'] }), 'ALLOWED');
+});
+
+test('tickets get serial numbers in order from 8041, also when sold at the same moment', { skip }, async () => {
+  const first = await issue(daily(3));
+  assert.deepEqual(first.map(({ serial }) => serial), [8041, 8042, 8043]);
+  const both = await Promise.all([issue(daily(2)), issue(daily(2), guest({ mobile: '+919876500009' })), issue(daily())]);
+  assert.deepEqual(both.flat().map(({ serial }) => serial).sort(), [8044, 8045, 8046, 8047, 8048]);
+  for (const tickets of both) if (tickets[1]) assert.equal(tickets[1].serial, tickets[0].serial + 1);
+  assert.equal((await scan(first[1].qr)).serial, 8042);
+  const found = (await findBookings('8042', 'all')).bookings;
+  assert.deepEqual([found.length, (await readOfficeBooking(found[0].reference))!.tickets.map(({ serial }) => serial)], [1, [8041, 8042, 8043]]);
+});
+
+test('the gate list shows who may enter, and paper entries use up the tickets', { skip }, async () => {
+  const [used, paper, blocked] = await issue(daily(3), guest({ name: '=Cmd', mobile: '+919876501234' }));
+  const [pass] = await issue(...season());
+  const [later] = await issue({ ...daily(), type: 'daily', date: dates[1] }, guest({ expectedDates: [dates[1]] }));
+  await database().query("UPDATE tickets SET status = 'BLOCKED' WHERE serial = ?", [blocked.serial]);
+  await scan(used.qr);
+  const { rows } = await gateList(1, dates[0]);
+  assert.deepEqual(rows.map(({ serial, mobile, type, enteredAt }) => [serial, mobile, type, Boolean(enteredAt)]),
+    [[used.serial, '1234', 'daily', true], [paper.serial, '1234', 'daily', false], [pass.serial, '0000', 'season', false]]);
+  assert.ok(gateListCsv({ rows }).includes('"\'=Cmd"'));
+  assert.deepEqual((await gateList(1, dates[1])).rows.map(({ serial }) => serial), [pass.serial, later.serial]);
+
+  const save = (date: string, ...serials: number[]) => onClock(dates[0], () => savePaperEntries(1, date, serials));
+  assert.deepEqual(await save(dates[0], pass.serial, paper.serial, paper.serial, used.serial, blocked.serial, later.serial, 9999), {
+    saved: [paper.serial, pass.serial], already: [used.serial],
+    refused: [{ serial: blocked.serial, reason: 'Blocked or cancelled ticket' }, { serial: later.serial, reason: 'Not a ticket for this day' }, { serial: 9999, reason: 'No ticket has this number' }],
+  });
+  assert.ok('error' in await save(dates[1], later.serial));
+  assert.equal((await scan(paper.qr)).result, 'ALREADY_USED');
+  assert.equal((await scan(pass.qr)).result, 'ALREADY_USED');
+  assert.equal((await scan(pass.qr, { date: dates[1] })).result, 'ALLOWED');
+
+  // A scan and a paper entry at the same moment count once.
+  const [both] = await issue(daily());
+  const [scanned, saved] = await Promise.all([scan(both.qr), save(dates[0], both.serial)]);
+  assert.equal(Number(scanned.result === 'ALLOWED') + ('saved' in saved ? saved.saved.length : 0), 1);
+
+  const get = async (id: number, query = '') => gateListRoute(new Request('http://localhost:3000/api' + query, { headers: { cookie: 'courtside_staff=' + await createSession(id) } }));
+  assert.deepEqual([(await get(2)).status, (await get(1, '?date=x')).status, (await (await get(1)).json()).dates], [403, 400, dates]);
+  assert.equal((await paperRoute(await asStaff(2, { date: dates[0], serials: [1] }))).status, 403);
+  for (const serials of [[], ['8041'], [1.5], Array(501).fill(1)]) assert.equal((await paperRoute(await asStaff(1, { date: dates[0], serials }))).status, 400);
 });
 
 test('a season pass gets one entry on each match day', { skip }, async () => {
@@ -934,6 +980,7 @@ test('a test event can be started, prepared around, and disabled without touchin
     const token = (await ticketLink(1, sold.reference!)).link!.split('/').pop()!;
     const set = (await readTickets(token))!;
     assert.equal(set.test, true);
+    assert.deepEqual(set.tickets.map(({ serial }) => serial), [1351, 1352]);
     const gate = (value: string) => scanTicket({ staffId: 2, method: 'QR', value, requestId: randomUUID() });
     assert.equal((await gate(set.tickets[0].qr)).result, 'ALLOWED');
     await database().query("UPDATE tournaments SET order_mode = 'WHATSAPP', whatsapp_number = '919800000000' WHERE active");
@@ -946,6 +993,8 @@ test('a test event can be started, prepared around, and disabled without touchin
     const price = async (event: number, pricePaise: number) => (await inventoryRoute(await staffRequest(1, '/api/admin/inventory?event=' + event, 'PUT', { type: 'season', category: 'VIP', pricePaise, salesOpen: true }))).status;
     assert.equal(await price(1, 81000), 200);
 
+    const starts = async () => (await database().query<any[]>('SELECT serial_start AS start FROM tournaments ORDER BY id'))[0].map(({ start }) => start);
+    assert.deepEqual(await starts(), [8041, 1351]);
     assert.equal((await disableTestEvent(50)).status, 200);
     const after = (await readCatalog())!;
     assert.deepEqual([after.tournament.test, after.tournament.startDate, after.season.VIP.pricePaise], [false, dates[0], 81000]);

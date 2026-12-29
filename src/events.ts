@@ -8,6 +8,9 @@ export type EventInfo = { id: number; name: string; venue: string; timeZone: str
 type EventRow = RowDataPacket & EventInfo & { active: number };
 type Result = { status: number; error?: string; name?: string };
 
+// The first ticket number of each test event. A new one takes the next in line, so its tickets are not mixed up with the last test.
+const testSerials = [1351, 3231, 5471, 6121];
+
 const columns = 'id, name, venue, time_zone AS timeZone, start_date AS startDate, end_date AS endDate, kind';
 
 export async function readEvent(event: EventChoice): Promise<EventInfo | null> {
@@ -55,10 +58,12 @@ export const startTestEvent = (staffId?: number) => switching(async (connection,
   if (sold) return { status: 409, error: `${real.name} already has bookings, so it cannot be taken off the website for a test.` };
   // Two days, so a ticket for the wrong day and a season pass can be tested too.
   const tomorrow = new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10);
+  const [[last]] = await connection.query<(RowDataPacket & { start: number })[]>("SELECT serial_start AS start FROM tournaments WHERE kind = 'TEST' ORDER BY id DESC LIMIT 1");
+  const serial = testSerials[(testSerials.indexOf(last?.start) + 1) % testSerials.length];
   const [{ insertId }] = await connection.execute<ResultSetHeader>(`
-    INSERT INTO tournaments (name, venue, time_zone, start_date, end_date, order_mode, whatsapp_number, upi_id, upi_name, kind, active)
-    SELECT 'TEST EVENT', venue, time_zone, ?, ?, order_mode, whatsapp_number, upi_id, upi_name, 'TEST', FALSE FROM tournaments WHERE id = ?
-  `, [today, tomorrow, real.id]);
+    INSERT INTO tournaments (name, venue, time_zone, start_date, end_date, order_mode, whatsapp_number, upi_id, upi_name, serial_start, next_serial, kind, active)
+    SELECT 'TEST EVENT', venue, time_zone, ?, ?, order_mode, whatsapp_number, upi_id, upi_name, ?, ?, 'TEST', FALSE FROM tournaments WHERE id = ?
+  `, [today, tomorrow, serial, serial, real.id]);
   for (const date of [today, tomorrow]) {
     // No gate times, so testing works at any hour.
     const [day] = await connection.execute<ResultSetHeader>("INSERT INTO match_days (tournament_id, local_date, status) VALUES (?, ?, 'PUBLISHED')", [insertId, date]);

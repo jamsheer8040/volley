@@ -96,7 +96,7 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
       <section className="admin-card">
         <h2>{admin ? 'Bookings' : 'Orders and issued tickets'}</h2>
         <form className="admin-search" role="search" onSubmit={(event) => { event.preventDefault(); void run(() => find(filter)); }}>
-          <label>Reference, ticket number, name, email or mobile
+          <label>Ticket number, serial number, name, email or mobile
             <input type="search" maxLength={254} value={search} onChange={(event) => setSearch(event.target.value)} /></label>
           <button type="submit" disabled={busy}>Search</button>
         </form>
@@ -198,7 +198,7 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
         <ul className="admin-days">{booking.tickets.map((ticket) => {
           const number = ticketNumber(booking.reference, ticket.sequence), blocked = ticket.status === 'BLOCKED';
           return <li key={ticket.sequence}>
-            <div><strong>{number}</strong>{ticket.entries.length
+            <div><strong>{number} · {ticket.serial}</strong>{ticket.entries.length
               ? ticket.entries.map((entry) => <span key={entry.at}>Entered {time(entry.at)}{entry.counts ? ` for ${formatDate(entry.date)}` : ''}, by {entry.staff}{!entry.counts && '. The match day changed, so this ticket can enter again.'}</span>)
               : <span>Not used yet</span>}</div>
             <div><span className={`admin-badge ${blocked ? 'is-bad' : ''}`}>{blocked ? 'Blocked' : 'Valid'}</span>

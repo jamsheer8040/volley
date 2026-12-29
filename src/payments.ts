@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
+import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { tokenHash } from './booking-keys.ts';
 import { claimedQuantity, database, withActiveTournamentLock, type EventChoice } from './db.ts';
 import { createOrder, orderPayments, type GatewayPayment } from './razorpay.ts';
@@ -104,7 +104,7 @@ export async function applyPayments(holdId: string, payments: readonly GatewayPa
       await connection.execute(
         'UPDATE bookings SET status = ?, paid_at = UTC_TIMESTAMP(3), fulfilled_payment_id = ? WHERE hold_id = ?', [status, payment.id, holdId],
       );
-      for (let sequence = 1; sequence <= booking.quantity; sequence++) await issueTicket(connection, holdId, sequence);
+      for (let sequence = 1; sequence <= booking.quantity; sequence++) await issueTicket(connection, tournament.id, holdId, sequence);
     }
     return true;
   }, event);
@@ -127,15 +127,20 @@ export async function lateIssue(connection: PoolConnection, holdId: string, book
   return days.every(({ free }) => Number(free) >= booking.quantity) ? null : 'SOLD_OUT';
 }
 
-export async function issueTicket(connection: PoolConnection, holdId: string, sequence: number) {
+// Runs while the event is locked, so two sales never get the same serial number.
+export async function issueTicket(connection: PoolConnection, tournamentId: number, holdId: string, sequence: number) {
+  const [{ insertId: serial }] = await connection.execute<ResultSetHeader>(
+    'UPDATE tournaments SET next_serial = LAST_INSERT_ID(next_serial) + 1 WHERE id = ?', [tournamentId],
+  );
   const id = randomUUID();
   for (let attempt = 0; attempt < 10; attempt++) {
     const code = codeHash(ticketCode(id, attempt));
     const [[taken]] = await connection.execute<RowDataPacket[]>('SELECT 1 FROM tickets WHERE code_hash = ?', [code]);
     if (taken) continue;
     await connection.execute(`
-      INSERT INTO tickets (id, hold_id, sequence, qr_hash, code_attempt, code_hash, issued_at) VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))
-    `, [id, holdId, sequence, qrHash(ticketQrToken(id)), attempt, code]);
+      INSERT INTO tickets (id, tournament_id, serial, hold_id, sequence, qr_hash, code_attempt, code_hash, issued_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))
+    `, [id, tournamentId, serial, holdId, sequence, qrHash(ticketQrToken(id)), attempt, code]);
     return;
   }
   throw new Error('Could not create a unique ticket code.');

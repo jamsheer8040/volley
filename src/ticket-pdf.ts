@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import fontkit from '@pdf-lib/fontkit';
-import { PDFDocument, PDFString, rgb, type PDFFont } from 'pdf-lib';
+import { PDFDocument, PDFString, degrees, rgb, type PDFFont } from 'pdf-lib';
 import QRCode from 'qrcode';
 import { mapLink, qrArea, ticketSize, ticketTexts, venueAreas, type TicketFont } from './ticket-design.ts';
 import type { TicketSet } from './tickets.ts';
@@ -50,11 +50,13 @@ export async function ticketPdf(set: TicketSet) {
     }
     page.drawSvgPath(path, { x: qrArea.x * point, y: height - qrArea.y * point, color: rgb(0, 0, 0) });
 
-    for (const { value, x, y, size, font, color: fill, spacing } of ticketTexts(set, index, tools)) {
-      let left = x;
+    for (const { value, x, y, size, font, color: fill, spacing, upwards } of ticketTexts(set, index, tools)) {
+      let along = 0;
       for (const piece of spacing ? value : [value]) {
-        page.drawText(piece, { x: left * point, y: height - y * point, size: size * point, font: fonts[font], color: color(fill) });
-        left += tools.width(piece, font, size) + (spacing ?? 0);
+        page.drawText(piece, {
+          x: (upwards ? x : x + along) * point, y: height - (upwards ? y - along : y) * point, rotate: degrees(upwards ? 90 : 0), size: size * point, font: fonts[font], color: color(fill),
+        });
+        along += tools.width(piece, font, size) + (spacing ?? 0);
       }
     }
 

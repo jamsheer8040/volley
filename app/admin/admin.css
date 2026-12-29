@@ -199,3 +199,18 @@
 .gate-choice input { width: 20px; height: 20px; margin: 0; accent-color: var(--grape); }
 .gate-choice small { flex: 1 1 100%; color: var(--text-muted); }
 .gate-form { flex: 1 1 100%; grid-column: 1 / -1; display: grid; justify-items: start; gap: 12px; padding: 14px; border-radius: 12px; background: var(--grape-soft); }
+.admin-shell textarea { width: 100%; border: 1px solid var(--field-line); border-radius: 8px; padding: 10px; color: var(--text); background: white; font: inherit; resize: vertical; }
+.tick-box { display: inline-grid; place-items: center; vertical-align: middle; width: 20px; height: 20px; border: 1.5px solid var(--text); border-radius: 4px; font-weight: 800; }
+.gate-sheet tbody th { font-size: 17px; font-weight: 800; }
+.gate-sheet td:nth-child(3) { min-width: 140px; white-space: normal; overflow-wrap: anywhere; }
+.paper-refused { display: grid; gap: 6px; margin-top: 10px; padding: 0; list-style: none; color: #922b27; }
+@media print {
+  .admin-side, .no-print, .admin-error, .admin-notice, .admin-test { display: none !important; }
+  .admin-shell, .admin-main { display: block; max-width: none; padding: 0; }
+  .gate-sheet { border: 0; border-radius: 0; margin: 0; padding: 0; }
+  .gate-sheet + .gate-sheet { break-before: page; }
+  .gate-sheet .table-scroll { overflow: visible; }
+  .gate-sheet thead { display: table-header-group; }
+  .gate-sheet tr { break-inside: avoid; }
+  .gate-sheet :is(th, td) { padding: 6px 10px 6px 0; }
+}

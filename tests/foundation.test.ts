@@ -44,9 +44,11 @@ test('ticket dates and texts fit the design', () => {
   const long = 'Averyveryverylongwordthatneverends '.repeat(6).trim();
   const set = {
     booking: { reference: 'SVSAMPLE22', name: long, tournament: long, venue: long, category: 'Gallery', type: 'season', dates: ['2027-01-02', '2027-01-08'], notes: [{ date: '2027-01-08', note: long }] },
-    tickets: [{ number: 'SVSAMPLE22-01', qr: 'sample', code: 'WMWMWM' }], days: [], unitPricePaise: 125000, test: true,
+    tickets: [{ number: 'SVSAMPLE22-01', serial: 80419, qr: 'sample', code: 'WMWMWM' }], days: [], unitPricePaise: 125000, test: true,
   } as unknown as TicketSet;
-  for (const { value, x, size, spacing = 0 } of ticketTexts(set, 0, { width, readable: (text) => text })) {
+  const texts = ticketTexts(set, 0, { width, readable: (text) => text });
+  assert.deepEqual(texts.filter(({ upwards }) => upwards).map(({ value }) => value), ['80419']);
+  for (const { value, x, size, spacing = 0 } of texts.filter(({ upwards }) => !upwards)) {
     assert.ok(x + width(value, 0, size) + (value.length - 1) * spacing <= 528, value);
   }
 });

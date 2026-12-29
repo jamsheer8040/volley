@@ -8,7 +8,7 @@ export const qrArea = { x: 37.33, y: 294.5, side: 293.6 };
 export const venueAreas = [{ x: 37.33, y: 167, width: 375, height: 25 }, { x: 367, y: 635.5, width: 155.5, height: 73.5 }];
 
 export type TicketFont = 'heading' | 'medium' | 'bold' | 'extraBold';
-export type TicketText = { value: string; x: number; y: number; size: number; font: TicketFont; color: string; spacing?: number };
+export type TicketText = { value: string; x: number; y: number; size: number; font: TicketFont; color: string; spacing?: number; upwards?: boolean };
 // "readable" returns the text the font can show, or '' when nothing useful is left.
 export type TextTools = { width: (value: string, font: TicketFont, size: number) => number; readable: (value: string) => string };
 
@@ -114,6 +114,9 @@ export function ticketTexts({ booking, tickets, days, unitPricePaise, test }: Ti
   add('Location', 414.31, 657, 11.33, 'medium', label);
   const location = fit(venue, 'bold', 13.6, 100, 2);
   location.lines.forEach((line, row) => add(line, 414.31, 674 + row * 16, location.size, 'bold', purple));
+
+  // The number for the paper gate list, without a label, reading upwards along the right edge.
+  texts.push({ value: String(ticket.serial), x: 547, y: 480, size: 20, font: 'extraBold', color: purple, spacing: 2, upwards: true });
 
   if (test) add('TEST TICKET - NOT VALID FOR ENTRY', left, 769, 16, 'extraBold', strip);
   add('Powered By', 386.48, 768, 10.66, 'medium', strip);

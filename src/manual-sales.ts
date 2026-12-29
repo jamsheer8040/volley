@@ -62,7 +62,7 @@ async function settle(connection: PoolConnection, tournament: ActiveTournament, 
     VALUES (?, ?, ?, ?, 'captured', ?, UTC_TIMESTAMP(), UTC_TIMESTAMP(3), ?, ?, ?)
   `, [id, holdId, payment.amountPaise, booking.currency, payment.method, staffId, payment.reference, payment.reference]);
   await connection.execute("UPDATE bookings SET status = 'PAID', paid_at = UTC_TIMESTAMP(3), fulfilled_payment_id = ? WHERE hold_id = ?", [id, holdId]);
-  for (let sequence = 1; sequence <= booking.quantity; sequence++) await issueTicket(connection, holdId, sequence);
+  for (let sequence = 1; sequence <= booking.quantity; sequence++) await issueTicket(connection, tournament.id, holdId, sequence);
   await recordAudit(connection, staffId, 'tickets_issued', { payment: id, method: payment.method }, holdId);
 }
 

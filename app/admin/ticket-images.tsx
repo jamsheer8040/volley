@@ -39,14 +39,18 @@ function drawTicket(set: TicketSet, index: number, background: HTMLImageElement)
   context.scale(scale, scale);
 
   const measure = (value: string, font: TicketFont, size: number) => { context.font = fontOf(font, size); return context.measureText(value).width; };
-  for (const { value, x, y, size, font, color, spacing } of ticketTexts(set, index, { width: measure, readable: (text) => text.normalize('NFC').replace(/\s+/g, ' ').trim() })) {
-    let left = x;
+  for (const { value, x, y, size, font, color, spacing, upwards } of ticketTexts(set, index, { width: measure, readable: (text) => text.normalize('NFC').replace(/\s+/g, ' ').trim() })) {
+    context.save();
+    context.translate(x, y);
+    if (upwards) context.rotate(-Math.PI / 2);
+    let along = 0;
     for (const piece of spacing ? value : [value]) {
       const step = measure(piece, font, size);
       context.fillStyle = color;
-      context.fillText(piece, left, y);
-      left += step + (spacing ?? 0);
+      context.fillText(piece, along, 0);
+      along += step + (spacing ?? 0);
     }
+    context.restore();
   }
   return { number, url: canvas.toDataURL('image/png') };
 }

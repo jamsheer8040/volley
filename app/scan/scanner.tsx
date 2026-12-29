@@ -310,7 +310,7 @@ export default function Scanner() {
               {scan.result === 'WRONG_GATE' && <p>Do not let in here. Send to</p>}
               {scan.category && <p className="scan-category">{scan.category}{scan.result === 'WRONG_GATE' && ' gate'}</p>}
               {scan.result === 'WRONG_GATE' && <p>The ticket is not used and still works there.</p>}
-              {scan.type && <p>{scan.type === 'daily' ? 'Daily ticket' : 'Season pass'} · {scan.number}</p>}
+              {scan.type && <p>{scan.type === 'daily' ? 'Daily ticket' : 'Season pass'} · {scan.number} · <strong>{scan.serial}</strong></p>}
               {scan.name && <p className="scan-person"><small>Booked by</small><strong>{scan.name}</strong><span>{scan.mobile}</span></p>}
               {scan.result === 'ALREADY_USED' && scan.admittedAt && <p>Entered {new Date(scan.admittedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: summary?.timeZone })}</p>}
               {scan.result === 'WRONG_DAY' && scan.nextDate && <p>Valid from {dayText(scan.nextDate)}</p>}

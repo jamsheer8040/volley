@@ -15,7 +15,7 @@ export type BookingSummary = {
 };
 export type BookingDetail = BookingSummary & {
   paidAt: string | null; expiresAt: string; dates: string[]; timeZone: string; canCheck: boolean;
-  tickets: { sequence: number; status: 'VALID' | 'BLOCKED'; entries: { date: string; at: string; staff: string; counts: boolean }[] }[];
+  tickets: { sequence: number; serial: number; status: 'VALID' | 'BLOCKED'; entries: { date: string; at: string; staff: string; counts: boolean }[] }[];
   payments: {
     id: string; amountPaise: number; currency: string; status: string; method: string | null; issue: string | null;
     at: string; resolvedAt: string | null; resolvedBy: string | null; note: string | null;
@@ -50,7 +50,7 @@ const toSummary = (row: SummaryRow): BookingSummary => ({
 // Ticket issuers only see WhatsApp orders and tickets sold by staff, not online customers.
 const manualOnly = "AND b.channel <> 'ONLINE'";
 
-// Searches a reference, ticket number, name, email or mobile. No search text lists the latest bookings.
+// Searches a reference, ticket number, serial number, name, email or mobile. No search text lists the latest bookings.
 export async function findBookings(search: string, filter: BookingFilter, issuer = false) {
   const text = search.trim();
   const conditions: string[] = [], values: string[] = [];
@@ -62,6 +62,7 @@ export async function findBookings(search: string, filter: BookingFilter, issuer
     if (reference) { conditions.push('b.reference LIKE ?'); values.push(reference + '%'); }
     // Customers type numbers with or without a country code or leading zero, so compare the last ten digits.
     const digits = text.replace(/[ ()+-]/g, '');
+    if (/^\d{4,6}$/.test(text)) { conditions.push('b.hold_id IN (SELECT hold_id FROM tickets WHERE serial = ?)'); values.push(text); }
     if (/^\d{4,15}$/.test(digits)) { conditions.push('cg.mobile LIKE ?'); values.push('%' + digits.slice(-10) + '%'); }
   }
   const [rows] = await database().execute<SummaryRow[]>(`
@@ -90,7 +91,7 @@ export async function readOfficeBooking(reference: string, issuer = false): Prom
   const rows = async (sql: string) => (await database().execute<RowDataPacket[]>(sql, [row.holdId]))[0];
   const [days, tickets, entries, payments, history] = await Promise.all([
     bookedDays(row.holdId),
-    rows('SELECT sequence, status FROM tickets WHERE hold_id = ? ORDER BY sequence'),
+    rows('SELECT sequence, serial, status FROM tickets WHERE hold_id = ? ORDER BY sequence'),
     rows(`SELECT tickets.sequence, md.local_date AS date, a.admitted_at AS at, staff.email AS staff, a.entry_scope IS NOT NULL AS counts
       FROM admissions AS a JOIN tickets ON tickets.id = a.ticket_id JOIN match_days AS md ON md.id = a.match_day_id
       JOIN staff ON staff.id = a.staff_id WHERE tickets.hold_id = ? ORDER BY a.admitted_at`),
@@ -104,8 +105,8 @@ export async function readOfficeBooking(reference: string, issuer = false): Prom
   return {
     ...toSummary(row), paidAt: row.paidAt && utc(row.paidAt), expiresAt: utc(row.expiresAt), timeZone: row.timeZone, dates: activeDays(days).map(({ date }) => date),
     canCheck: Boolean(row.orderId) && razorpayReady(),
-    tickets: tickets.map(({ sequence, status }) => ({
-      sequence, status, entries: entries.filter((entry) => entry.sequence === sequence).map(({ date, at, staff, counts }) => ({ date, at: utc(at), staff, counts: Boolean(counts) })),
+    tickets: tickets.map(({ sequence, serial, status }) => ({
+      sequence, serial, status, entries: entries.filter((entry) => entry.sequence === sequence).map(({ date, at, staff, counts }) => ({ date, at: utc(at), staff, counts: Boolean(counts) })),
     })),
     payments: payments.map((payment) => ({
       ...payment, amountPaise: Number(payment.amountPaise), at: utc(payment.at), resolvedAt: payment.resolvedAt && utc(payment.resolvedAt),
