@@ -73,7 +73,8 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
             {tickets.map((ticket) => (
               <li key={ticket.number}>
                 <img src={ticket.image} alt={`QR code for ticket ${ticket.number}`} width={200} height={200} />
-                <strong>{ticket.number} · {ticket.serial}</strong>
+                <strong>{ticket.number} · {ticket.label}</strong>
+                {ticket.coupon && <span>For coupon <b>{ticket.coupon}</b></span>}
                 <span>Manual code <b>{ticket.code}</b></span>
               </li>
             ))}

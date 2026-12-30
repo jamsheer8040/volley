@@ -91,23 +91,20 @@ export function ticketTexts({ booking, tickets, days, unitPricePaise, test }: Ti
     add(name, x, y, 11.33, 'medium', label);
     add(lines[0], x, y + 15.5, size, 'bold', purple);
   };
-  const price = `INR ${(unitPricePaise / 100).toFixed(2)}`;
-  const name = readable(booking.name);
-  // A name that the font cannot show in full is left out. A long one gets its own lines above the price.
-  if (name !== booking.name.normalize('NFC').replace(/\s+/g, ' ').trim()) field('Paid', price, side, 495, sideRoom);
-  else if (width(name, 'bold', 13.33) <= 72) { field('Name', name, side, 495, 72); field('Paid', price, 445.98, 495, right - 445.98); }
-  else {
-    const long = fit(name, 'bold', 13.33, sideRoom, 2), top = 473 - (long.lines.length - 1) * 15;
-    add('Name', side, top - 15.5, 11.33, 'medium', label);
-    long.lines.forEach((line, row) => add(line, side, top + row * 15, long.size, 'bold', purple));
-    field('Paid', price, side, 495, sideRoom);
-  }
+  field('Paid', `INR ${(unitPricePaise / 100).toFixed(2)}`, side, 495, sideRoom);
   field('Ticket', `${ticket.number} (${index + 1} of ${tickets.length})`, side, 532, sideRoom);
   field('Booking', booking.reference, side, 570, sideRoom);
 
+  // The buyer's name stands on one line under the QR code, below the empty edge that scanners need. A name that the font cannot show in full is left out.
+  const name = readable(booking.name);
+  if (name === booking.name.normalize('NFC').replace(/\s+/g, ' ').trim()) {
+    const buyer = fit(name, 'extraBold', 22, right - left);
+    add(buyer.lines[0], left, 622, buyer.size, 'extraBold', purple);
+  }
+
   const notes = readable(booking.notes.map(({ date, note }) => `${shortDay(date)}: ${note}`).join('  '));
   const changed = notes ? fit(notes, 'bold', 12, 310, 2) : undefined;
-  changed?.lines.forEach((line, row) => add(line, left, 638 + row * 15, changed.size, 'bold', purple));
+  changed?.lines.forEach((line, row) => add(line, left, 641 + row * 15, changed.size, 'bold', purple));
   const terms = fit(`${season ? 'One entry per match day.' : 'One entry on the date shown.'} No re-entry. No cancellation, refund or exchange. Keep this ticket private: the first person to use its code gets in.`, 'medium', 12, 272, 3);
   terms.lines.forEach((line, row) => add(line, left, 656 + (changed ? changed.lines.length * 15 - 11 : 0) + row * 16, terms.size, 'medium', small));
 
@@ -115,8 +112,10 @@ export function ticketTexts({ booking, tickets, days, unitPricePaise, test }: Ti
   const location = fit(venue, 'bold', 13.6, 100, 2);
   location.lines.forEach((line, row) => add(line, 414.31, 674 + row * 16, location.size, 'bold', purple));
 
-  // The number for the paper gate list, without a label, reading upwards along the right edge.
-  texts.push({ value: String(ticket.serial), x: 547, y: 480, size: 20, font: 'extraBold', color: purple, spacing: 2, upwards: true });
+  // The number for the paper gate list, without a label, reading upwards along the right edge. All of it looks the same, so the ending does not stand out.
+  let numberSize = 20;
+  while (width(ticket.label, 'extraBold', numberSize) + ticket.label.length * numberSize * 0.1 > 200) numberSize -= 0.5;
+  texts.push({ value: ticket.label, x: 547, y: 480, size: numberSize, font: 'extraBold', color: purple, spacing: numberSize * 0.1, upwards: true });
 
   if (test) add('TEST TICKET - NOT VALID FOR ENTRY', left, 769, 16, 'extraBold', strip);
   add('Powered By', 386.48, 768, 10.66, 'medium', strip);

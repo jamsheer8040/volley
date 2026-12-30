@@ -1,4 +1,5 @@
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
+import { withCoupon } from './agents.ts';
 import { allowAttempt, attemptsUsed } from './attempt-limit.ts';
 import { recordAudit } from './audit.ts';
 import { database, inTransaction } from './db.ts';
@@ -9,7 +10,7 @@ import { codeHash, qrHash } from './ticket-keys.ts';
 
 export type ScanResult = 'ALLOWED' | 'ALREADY_USED' | 'WRONG_GATE' | 'WRONG_DAY' | 'EXPIRED' | 'INVALID' | 'BLOCKED' | 'MANUAL_DISABLED' | 'TOO_MANY_CODES' | 'EVENT_DISABLED';
 export type Scan = {
-  result: ScanResult; category?: string; type?: 'daily' | 'season'; number?: string; serial?: number;
+  result: ScanResult; category?: string; type?: 'daily' | 'season'; number?: string; serial?: number; label?: string; coupon?: string | null;
   // The person who booked. Others may hold the rest of the booking's tickets.
   name?: string; mobile?: string;
   admittedAt?: string; nextDate?: string; today: string;
@@ -24,7 +25,7 @@ const utc = (value: string) => value.replace(' ', 'T') + 'Z';
 
 type Tournament = RowDataPacket & { id: number; timeZone: string; manualCode: number };
 type TicketRow = RowDataPacket & {
-  id: string; holdId: string; status: 'VALID' | 'BLOCKED'; bookingStatus: string; method: string | null; number: string; serial: number;
+  id: string; holdId: string; status: 'VALID' | 'BLOCKED'; bookingStatus: string; method: string | null; number: string; serial: number; label: string; coupon: string | null;
   category: Category; type: 'daily' | 'season'; tournamentId: number; kind: string; name: string; mobile: string;
 };
 
@@ -72,18 +73,18 @@ export async function scanTicket(request: ScanRequest): Promise<Scan> {
 async function redeem(connection: PoolConnection, ticketId: string, gate: { id: number; today: string }, request: ScanRequest): Promise<Scan> {
   const { today } = gate;
   const [[ticket]] = await connection.execute<TicketRow[]>(`
-    SELECT tickets.id, tickets.hold_id AS holdId, tickets.status, tickets.serial, b.status AS bookingStatus, payments.method,
+    SELECT tickets.id, tickets.hold_id AS holdId, tickets.status, tickets.serial, CONCAT(tickets.serial_code, tickets.serial) AS label, c.name AS coupon, b.status AS bookingStatus, payments.method,
       CONCAT(b.reference, '-', LPAD(tickets.sequence, 2, '0')) AS number,
       ch.category, ch.ticket_type AS type, ch.tournament_id AS tournamentId, t.kind, cg.name, cg.mobile
     FROM tickets JOIN bookings AS b ON b.hold_id = tickets.hold_id JOIN checkout_holds AS ch ON ch.id = b.hold_id
     JOIN checkout_guests AS cg ON cg.hold_id = b.hold_id JOIN tournaments AS t ON t.id = ch.tournament_id
-    LEFT JOIN payments ON payments.id = b.fulfilled_payment_id WHERE tickets.id = ?
+    LEFT JOIN payments ON payments.id = b.fulfilled_payment_id ${withCoupon} WHERE tickets.id = ?
   `, [ticketId]);
   if (ticket.tournamentId !== gate.id && ticket.kind === 'TEST') return { result: 'EVENT_DISABLED', today };
   if (!['PAID', 'CANCELLED'].includes(ticket.bookingStatus) || ticket.tournamentId !== gate.id || (ticket.method === 'test' && !testPaymentsEnabled())) {
     return { result: 'INVALID', today };
   }
-  const about = { category: ticket.category, type: ticket.type, number: ticket.number, serial: ticket.serial, name: ticket.name, mobile: ticket.mobile, today };
+  const about = { category: ticket.category, type: ticket.type, number: ticket.number, serial: ticket.serial, label: ticket.label, coupon: ticket.coupon, name: ticket.name, mobile: ticket.mobile, today };
   if (ticket.status === 'BLOCKED' || ticket.bookingStatus === 'CANCELLED') return { result: 'BLOCKED', ...about };
 
   const [days] = await connection.execute<(RowDataPacket & { id: number; date: string; status: string })[]>(`

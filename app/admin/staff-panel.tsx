@@ -110,11 +110,11 @@ export default function StaffPanel({ busy, run, setNotice }: PanelProps) {
     </section>
     <section className="admin-card">
       <h2>Tickets issued by staff</h2>
-      <p>Compare these totals with the cash handed over and your bank statement. Cancelled sales are not in the totals.</p>
+      <p>Compare these totals with the cash handed over and your bank statement. Cancelled sales are not in the totals.{sales?.some((row) => row.agentPaise) && ' Money under “From agents” is for older tickets given before the agent paid. Collect it and add it under Agents.'}</p>
       {sales && (sales.length ? <div className="table-scroll"><table>
-        <thead><tr><th>Issued by</th><th>Bookings</th><th>Tickets</th><th>Cash</th><th>UPI</th><th>Bank</th><th>Cancelled</th></tr></thead>
+        <thead><tr><th>Issued by</th><th>Bookings</th><th>Tickets</th><th>Cash</th><th>UPI</th><th>Bank</th>{sales.some((row) => row.agentPaise) && <th>From agents</th>}<th>Cancelled</th></tr></thead>
         <tbody>{sales.map((row) => <tr key={row.staff}>
-          <th scope="row">{row.staff}</th><td>{row.bookings}</td><td>{row.tickets}</td><td>{money(row.cashPaise)}</td><td>{money(row.upiPaise)}</td><td>{money(row.bankPaise)}</td>
+          <th scope="row">{row.staff}</th><td>{row.bookings}</td><td>{row.tickets}</td><td>{money(row.cashPaise)}</td><td>{money(row.upiPaise)}</td><td>{money(row.bankPaise)}</td>{sales.some((other) => other.agentPaise) && <td>{money(row.agentPaise)}</td>}
           <td>{row.cancelled ? `${row.cancelled} (${money(row.cancelledPaise)})` : '0'}</td>
         </tr>)}</tbody>
       </table></div> : <p>No tickets have been issued by staff yet.</p>)}

@@ -1,8 +1,9 @@
 import type { RowDataPacket } from 'mysql2/promise';
+import { recordAudit } from '../../../../src/audit.ts';
 import { claimedQuantity, database, eventFrom, eventId, withActiveTournamentLock } from '../../../../src/db.ts';
 import { isCategory, isUnsignedInt } from '../../../../src/inventory.ts';
 import { isCalendarDate } from '../../../../src/schedule.ts';
-import { requireAdmin, sameOrigin } from '../../../../src/staff.ts';
+import { asAdmin, requireAdmin, sameOrigin } from '../../../../src/staff.ts';
 
 export async function GET(request: Request) {
   const denied = await requireAdmin(request);
@@ -19,7 +20,8 @@ export async function GET(request: Request) {
     FROM season_products JOIN tournaments ON tournaments.id = season_products.tournament_id
     WHERE tournaments.id = ${eventId(eventFrom(request))} ORDER BY category
   `);
-  return Response.json({ daily, season }, { headers: { 'Cache-Control': 'no-store' } });
+  const [[event]] = await database().query<RowDataPacket[]>(`SELECT daily_tickets AS dailyTickets, direct_sales AS directSales FROM tournaments WHERE id = ${eventId(eventFrom(request))}`);
+  return Response.json({ daily, season, dailyTickets: Boolean(event?.dailyTickets), directSales: Boolean(event?.directSales) }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function PUT(request: Request) {
@@ -28,7 +30,9 @@ export async function PUT(request: Request) {
   if (denied) return denied;
   const body = await request.json().catch(() => null);
   const { type, category, date, capacity, printedReserved, pricePaise, salesOpen } = body ?? {};
-  if (!isCategory(category) || !isUnsignedInt(pricePaise) || pricePaise === 0 || typeof salesOpen !== 'boolean') {
+  // A day can be saved with its seats only. It needs a price before daily tickets can be sold.
+  const priced = isUnsignedInt(pricePaise) && pricePaise > 0;
+  if (!isCategory(category) || typeof salesOpen !== 'boolean' || (!priced && (type !== 'daily' || pricePaise !== null || salesOpen))) {
     return Response.json({ error: 'Provide a category, positive integer price in paise and sales status.' }, { status: 400 });
   }
   if (type === 'season') {
@@ -69,3 +73,17 @@ export async function PUT(request: Request) {
     : 'No matching match day in this event.';
   return Response.json({ error }, { status: 409 });
 }
+
+const switches = { dailyTickets: 'daily_tickets', directSales: 'direct_sales' } as const;
+// Turns daily tickets or direct selling by staff on or off for the whole event. The seats and prices of each day stay saved.
+export const PATCH = (request: Request) => asAdmin(request, async (staffId) => {
+  const body = await request.json().catch(() => null) ?? {};
+  const name = (['dailyTickets', 'directSales'] as const).find((key) => typeof body[key] === 'boolean');
+  if (!name) return Response.json({ error: 'Choose on or off.' }, { status: 400 });
+  const saved = await withActiveTournamentLock(async (connection, tournament) => {
+    await connection.execute(`UPDATE tournaments SET ${switches[name]} = ? WHERE id = ?`, [body[name], tournament.id]);
+    await recordAudit(connection, staffId, switches[name] + '_changed', { event: tournament.id, on: body[name] });
+    return true;
+  }, eventFrom(request));
+  return saved ? Response.json({ saved: true }) : Response.json({ error: 'This event is no longer open. Refresh the page.' }, { status: 409 });
+});

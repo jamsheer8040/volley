@@ -101,6 +101,8 @@
 .admin-search { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
 .admin-search label { flex: 1 1 260px; }
 .admin-link { color: var(--grape-text); font-size: 14px; font-weight: 800; }
+.booking-filters { justify-content: flex-start; align-items: end; }
+.booking-filters .admin-link { margin-left: auto; }
 .booking-list { list-style: none; margin: 0; padding: 0; }
 .booking-list li { border-top: 1px solid var(--line); }
 .admin-shell .booking-list button {
@@ -226,6 +228,9 @@
 .gate-sheet tbody th { font-size: 17px; font-weight: 800; }
 .gate-sheet td:nth-child(3) { min-width: 140px; white-space: normal; overflow-wrap: anywhere; }
 .paper-refused { display: grid; gap: 6px; margin-top: 10px; padding: 0; list-style: none; color: #922b27; }
+.gate-rule { border: 1.5px solid var(--text); border-radius: 9px; padding: 12px 16px; margin: 12px 0; break-inside: avoid; }
+.gate-rule h3 { margin: 0 0 6px; font-size: 15px; }
+.gate-rule ol { margin: 0; padding-left: 20px; }
 @media print {
   .admin-side, .no-print, .admin-error, .admin-notice, .admin-test { display: none !important; }
   .admin-shell, .admin-main { display: block; max-width: none; padding: 0; }
@@ -235,4 +240,37 @@
   .gate-sheet thead { display: table-header-group; }
   .gate-sheet tr { break-inside: avoid; }
   .gate-sheet :is(th, td) { padding: 6px 10px 6px 0; }
+}
+.admin-shell .admin-badge.is-good { background: #e9f7ef; color: #1d6843; }
+.agent-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 12px; margin: 0; }
+.agent-figures div { border-radius: 12px; background: var(--page); padding: 12px; }
+.agent-figures dt { color: var(--text-muted); font-size: 13px; }
+.agent-figures dd { margin: 4px 0 0; font-size: 20px; font-weight: 800; }
+.agent-table small { display: block; margin-top: 3px; color: var(--text-muted); font-size: 13px; font-weight: 500; }
+.agent-table :is(th, td) { vertical-align: top; }
+.agent-table td > div + div { margin-top: 8px; }
+.coupon-book { display: grid; gap: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.coupon-book legend { font-weight: 800; padding: 0 6px; }
+.coupon-book p { color: var(--text-muted); }
+.coupon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; }
+.admin-shell .coupon-grid label { display: flex; align-items: center; gap: 6px; min-height: 44px; border: 1px solid var(--field-line); border-radius: 9px; padding: 0 8px; cursor: pointer; font-size: 15px; }
+.coupon-grid label:has(:checked) { background: var(--grape-soft); border-color: var(--grape); }
+.coupon-grid input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--grape); }
+.admin-card > .plain:first-child { margin: 0 0 12px; }
+.agent-table .plain { padding: 0; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.admin-shell .coupon-issued { display: flex; align-items: center; gap: 6px; min-height: 44px; border: 1px solid #1d684355; background: #e9f7ef; color: #1d6843; padding: 0 8px; font-size: 15px; }
+.coupon-grid.has-names { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.admin-shell .coupon-grid :is(label, .coupon-issued) { flex-wrap: wrap; align-content: center; row-gap: 0; }
+.admin-shell .coupon-grid :is(label, .coupon-issued):has(.coupon-buyer) { row-gap: 2px; padding-block: 7px 1px; }
+.coupon-buyer { flex: 0 0 100%; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; padding-bottom: 5px; }
+.coupon-rows { display: grid; gap: 8px; }
+.coupon-rows > .coupon-grid { grid-template-columns: 110px minmax(0, 1fr) minmax(0, 190px); align-items: center; }
+.coupon-rows > .coupon-grid > p { grid-column: 2 / -1; overflow-wrap: anywhere; }
+.coupon-rows input:not([type=checkbox]) { width: 100%; height: 44px; min-height: 44px; }
+.coupon-grid small { margin-left: auto; font-size: 10.5px; font-weight: 800; }
+.season-only { display: grid; gap: 5px; font-size: 13px; font-weight: 700; }
+.season-only strong { display: flex; align-items: center; min-height: 46px; border-radius: 8px; background: var(--grape-soft); color: var(--grape-text); padding: 9px 12px; font-size: 16px; }
+@media (max-width: 560px) {
+  .coupon-rows > .coupon-grid { grid-template-columns: 96px minmax(0, 1fr); border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+  .coupon-rows > .coupon-grid > input:last-child { grid-column: 2; }
 }

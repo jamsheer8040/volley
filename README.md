@@ -176,15 +176,35 @@ so the ticket still works at the right gate. Tick every type on a phone that che
 An admin can fix the gate on a scanner account under **Staff accounts** instead. The server then uses that gate for every
 scan by the account, the phone cannot change it, and a new gate applies from the next scan.
 
-Every ticket has a short number on its right edge. The real event counts up from 8041 and test events from 1351, 3231, 5471
-or 6121 in turn. If the internet or server is down, staff check that number on paper: **Gate list** in the admin prints one
+Every ticket has a number on its right edge: a secret code and a 3-digit ending, set under **Tournament setup** > **Ticket
+numbers**. Sales stop with a message when the last number is given, until an admin raises it (up to 999). A new code is
+used from the next ticket, so earlier tickets keep the number they were given. Test events count up from 1351, 3231, 5471 or 6121 in turn. If the internet or server is down, staff check that number on paper: **Gate list** in the admin prints one
 list per category for a match day, with the name and the last four mobile digits. Print it each match morning and again after
-counter sales. The numbers are easy to guess, so staff must match the name too and tick each person off. When scanning works
+counter sales. The numbers are easy to guess, so staff must match the name too and tick each person off. Each sheet also prints a last option for
+a long queue: the code, the first and last number really given, and the numbers that must not enter. It cannot spot a copied or
+made-up number, because everyone with a ticket knows the code. When scanning works
 again, enter the ticked numbers under **Save entries from paper**, or those tickets still scan as unused. The lists hold
 customer details, so destroy them after the event.
 
-**Print tickets** in the admin makes an A4 PDF with 1, 2 or 4 tickets on a page, always in number order, with lines to cut
+**Print tickets** in the admin makes an A4 PDF with 1, 2, 4 or 8 tickets on a page, always in number order, with lines to cut
 along. **Auto** prints a match day, a category or a range of numbers. **Manual** prints only the numbers staff tick or type. One file holds up to 400 tickets.
+
+**Agents** in the admin tracks the printed paper coupons: team leaders, their agents, the books each agent has, the coupons
+sold and the money received. Each price has its own book and coupon numbers. A ₹1,000 coupon is a Gallery season
+ticket and a ₹1,500 coupon is a Chair season ticket (`src/coupons.ts`). The scanner cannot read a paper coupon.
+**Issue tickets** gives a season QR ticket to a person who already bought a coupon: choose the agent, then the coupon number.
+An admin can save the buyer's name and mobile number on a coupon under **Agents**. That coupon counts as sold, and anyone who
+issues tickets then only clicks it.
+A ticket is given only when its money is confirmed, by cash or UPI, and that money is saved as the agent's payment. One UPI
+reference can cover several buyers of the same agent. It needs the real event and every match day published, with seats left on each day.
+Cancelling that booking makes the coupon unsold again. **Print tickets** can print one agent's tickets with their coupon numbers.
+
+**Tournament setup** has two buttons that start off for the real event. **Selling by us** lets staff sell to a customer who has
+no coupon. **Daily ticket inventory** offers daily tickets: while it is off the choice disappears for customers and staff, and
+daily orders are refused. Each day still needs its seats, because season tickets use them.
+
+An empty list can be filled from a CSV file with one line per book: leader, agent, mobile, price, book,
+first coupon, last coupon. Keep that file out of Git, because it holds people's mobile numbers.
 
 Each scan of a real ticket shows the name and mobile number of the person who booked,
 so staff can check them. The recent scan list and scan history leave them out.

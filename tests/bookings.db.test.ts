@@ -15,14 +15,19 @@ import { simulatePayment, testPaymentsEnabled } from '../src/test-payments.ts';
 import { POST as holdRoute } from '../app/api/checkout/holds/route.ts';
 import { disableTestEvent, startTestEvent } from '../src/events.ts';
 import { POST as eventsRoute } from '../app/api/admin/events/route.ts';
-import { PUT as inventoryRoute } from '../app/api/admin/inventory/route.ts';
+import { GET as inventoryList, PATCH as dailySwitch, PUT as inventoryRoute } from '../app/api/admin/inventory/route.ts';
 import { GET as daysRoute } from '../app/api/admin/match-days/route.ts';
+import { ticketTexts } from '../src/ticket-design.ts';
 import { ticketPdf } from '../src/ticket-pdf.ts';
 import { readTickets } from '../src/tickets.ts';
 import { listPrintable, printTickets, type PrintChoice } from '../src/ticket-print.ts';
+import { readTicketNumbers } from '../src/ticket-numbers.ts';
+import { GET as numbersRoute, PUT as numbersChange } from '../app/api/admin/ticket-numbers/route.ts';
 import { GET as printRoute } from '../app/api/admin/print/route.ts';
 import { PDFDocument } from 'pdf-lib';
 import { codeHash, qrHash, ticketCode, ticketQrToken } from '../src/ticket-keys.ts';
+import { changeAgents, couponAgents, readAgents } from '../src/agents.ts';
+import { GET as agentsRoute, POST as agentsChange } from '../app/api/admin/agents/route.ts';
 import { gateList, gateListCsv, savePaperEntries } from '../src/gate-list.ts';
 import { GET as gateListRoute, POST as paperRoute } from '../app/api/admin/gate-list/route.ts';
 import { gateSummary, scanTicket, setManualCode, type ScanRequest } from '../src/gate.ts';
@@ -39,7 +44,7 @@ import { GET as settingsRoute, PUT as settingsChange } from '../app/api/admin/pa
 import { GET as salesRoute, POST as sellRoute } from '../app/api/admin/sales/route.ts';
 import { POST as gateRoute } from '../app/api/gate/route.ts';
 import { GET as changeList, POST as changeDay } from '../app/api/admin/match-days/change/route.ts';
-import { cancelSale, issueOrder, parseManualPayment, releaseOrder, salesByStaff, sellTickets, type ManualPayment } from '../src/manual-sales.ts';
+import { cancelSale, issueOrder, parseManualPayment, releaseOrder, salesByStaff, sellFromCoupons, sellTickets, type ManualPayment } from '../src/manual-sales.ts';
 import { parsePaymentSettings, readPaymentSettings, savePaymentSettings } from '../src/payment-settings.ts';
 
 // Needs its own database. Every table in it is dropped on each run.
@@ -123,7 +128,7 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!url) return;
-  for (const table of ['admissions', 'scan_attempts', 'audit_log', 'attempt_limits', 'tickets', 'payments', 'bookings']) await database().query('DELETE FROM ??', [table]);
+  for (const table of ['agent_sold_coupons', 'agent_payments', 'admissions', 'scan_attempts', 'audit_log', 'attempt_limits', 'tickets', 'payments', 'bookings']) await database().query('DELETE FROM ??', [table]);
   orders.clear();
   await database().query("UPDATE tournaments SET manual_code_enabled = FALSE, order_mode = 'ONLINE', next_serial = serial_start");
   Object.assign(process.env, { TEST_PAYMENTS_ENABLED: 'true', APP_ORIGIN: 'http://localhost:3000' });
@@ -438,7 +443,7 @@ test('the gate list shows who may enter, and paper entries use up the tickets', 
   for (const serials of [[], ['8041'], [1.5], Array(501).fill(1)]) assert.equal((await paperRoute(await asStaff(1, { date: dates[0], serials }))).status, 400);
 });
 
-test('tickets print in number order with 1, 2 or 4 on an A4 page', { skip }, async () => {
+test('tickets print in number order with 1, 2, 4 or 8 on an A4 page', { skip }, async () => {
   const [, , blocked] = await issue(daily(3));
   const [pass] = await issue(...season());
   const later = await issue({ ...daily(3), type: 'daily', date: dates[1] }, guest({ expectedDates: [dates[1]] }));
@@ -452,6 +457,7 @@ test('tickets print in number order with 1, 2 or 4 on an A4 page', { skip }, asy
   assert.deepEqual(await print(), [6, 8041, 8047, 6, false]);
   assert.deepEqual(await print({ perPage: 2 }), [6, 8041, 8047, 3, true]);
   assert.deepEqual(await print({ perPage: 4 }), [6, 8041, 8047, 2, false]);
+  assert.deepEqual(await print({ perPage: 8 }), [6, 8041, 8047, 1, true]);
   assert.deepEqual(await print({ date: dates[1], perPage: 4 }), [4, pass.serial, later[2].serial, 1, false]);
   assert.deepEqual(await print({ from: 8042, to: 8045 }), [3, 8042, 8045, 3, false]);
   assert.equal(await print({ category: 'Chair' }), 'No tickets match this choice.');
@@ -766,7 +772,7 @@ test('cancelling a manual sale stops its tickets, frees the places and the payme
   assert.equal(await readTickets(token), null);
   assert.deepEqual([(await readBooking(token))!.status, await vipLeft()], ['CANCELLED', [10, 10]]);
   const corrected = await sell(1, daily(2), upi('412345678901', 100000));
-  assert.deepEqual(await salesByStaff(), [{ staff: 'a@example.test', bookings: 1, tickets: 2, cashPaise: 0, upiPaise: 100000, bankPaise: 0, cancelled: 1, cancelledPaise: 100000 }]);
+  assert.deepEqual(await salesByStaff(), [{ staff: 'a@example.test', bookings: 1, tickets: 2, cashPaise: 0, upiPaise: 100000, bankPaise: 0, agentPaise: 0, cancelled: 1, cancelledPaise: 100000 }]);
   const csv = await exportBookings(1);
   assert.ok(csv.includes(reference) && csv.includes('"CANCELLED"') && csv.includes('"a@example.test"') && csv.includes('"412345678901"'));
 
@@ -1098,4 +1104,383 @@ test('a payment still gives tickets when its event is no longer on the website',
     assert.equal((await notify(orderId)).status, 200);
     assert.equal((await ticketRows(hold.id)).length, 2);
   } finally { await database().query('UPDATE tournaments SET active = TRUE WHERE id = 1'); }
+});
+
+test('agents keep their coupon books, sold coupons and money received', { skip }, async () => {
+  const change = async (action: string, body: object = {}) => {
+    const result = await changeAgents(1, { action, ...body });
+    return 'error' in result ? result.error : 'ok';
+  };
+  const head = 'Leader,Agent,Mobile,Price,Book,First coupon,Last coupon\r\n';
+  // A mistake anywhere saves nothing, so the corrected file can be loaded again.
+  assert.match(await change('load', { text: head + 'Lead A,One,9876543210,1000,1,1,15\r\nLead A,Two,,1000,2,15,30\r\n' }), /^Line 3: .*Book 1 \(1–15\), which One already has\. Nothing was saved\.$/);
+  assert.match(await change('load', { text: head + 'Lead A,One,12345,1000,1,1,15' }), /^Line 2: 12345 is not a valid/);
+  assert.deepEqual((await readAgents()).leaders, []);
+  // Both prices use the same book and coupon numbers.
+  assert.equal(await change('load', { text: '\ufeff' + head + 'Lead A,One,9876543210,1000,1,1,15\r\nLead A,One,9876543210,1500,1,1,10\r\nLead B,"Two",-,1000,2,16,30\r\n' }), 'ok');
+  assert.match(await change('load', { text: head + 'Lead C,Three,,1000,3,31,45' }), /already has agents/);
+
+  let data = await readAgents();
+  const [one, two] = data.agents;
+  assert.deepEqual([data.leaders.length, one.name, one.mobile, two.name, two.mobile], [2, 'One', '+919876543210', 'Two', null]);
+  assert.deepEqual(data.books.map(({ agentId, pricePaise, number, first, last }) => [agentId, pricePaise, number, first, last]),
+    [[one.id, 100000, 1, 1, 15], [two.id, 100000, 2, 16, 30], [one.id, 150000, 1, 1, 10]]);
+
+  const [book] = data.books;
+  // Two admins each send only what they changed.
+  assert.deepEqual(await Promise.all([change('sold', { bookId: book.id, added: [1, 2], removed: [] }), change('sold', { bookId: book.id, added: [2, 3], removed: [] })]), ['ok', 'ok']);
+  assert.equal(await change('sold', { bookId: book.id, added: [], removed: [1] }), 'ok');
+  assert.equal(await change('sold', { bookId: book.id, added: [4, 16], removed: [] }), 'Coupon 16 is not in this book.');
+  const payment = { id: randomUUID(), agentId: one.id, amount: 1500, note: 'cash' };
+  assert.deepEqual([await change('payment', payment), await change('payment', payment)], ['ok', 'ok']);
+  assert.match(await change('payment', { ...payment, id: randomUUID(), amount: -5 }), /whole rupees/);
+  data = await readAgents();
+  assert.deepEqual(data.books[0].sold, [2, 3]);
+  assert.deepEqual(data.payments.map(({ agentId, amountPaise, note }) => [agentId, amountPaise, note]), [[one.id, 150000, 'cash']]);
+
+  // The same book or an overlapping coupon range cannot be given out twice, even at the same moment.
+  assert.match(await change('book', { agentId: two.id, price: 1000, number: 9, first: 15, last: 20 }), /clashes/);
+  const both = await Promise.all([one, two].map(({ id }) => change('book', { agentId: id, price: 1000, number: 3, first: 31, last: 45 })));
+  assert.deepEqual(both.map((text) => text === 'ok').sort(), [false, true]);
+  assert.match(await change('book', { agentId: two.id, price: 1000, number: 4, first: 60, last: 46 }), /after the first/);
+
+  assert.match(await change('removeBook', { id: book.id }), /sold coupons/);
+  assert.match(await change('removeAgent', { id: one.id }), /books or payments/);
+  assert.match(await change('removeLeader', { id: data.leaders[0].id }), /still has agents/);
+  assert.equal(await change('removePayment', { id: payment.id }), 'ok');
+  assert.equal(await change('leader', { name: 'lead a' }), 'This name is already in the list.');
+  assert.equal(await change('leader', { name: 'Lead C', mobile: '9876543211' }), 'ok');
+  assert.equal(await change('agent', { id: two.id, name: 'Two B', mobile: '09876543212', leaderId: (await readAgents()).leaders[2].id }), 'ok');
+  assert.equal(await change('removeLeader', { id: data.leaders[1].id }), 'ok');
+  assert.equal(await change('constructor'), 'Choose a change.');
+  data = await readAgents();
+  assert.deepEqual([data.agents[1].name, data.agents[1].mobile, data.payments.length], ['Two B', '+919876543212', 0]);
+
+  // Only admins see the agents, and only from the app's own pages.
+  const { insertId } = (await database().query("INSERT INTO staff (email, password_hash, role) VALUES ('agents-issuer@example.test', 'x', 'ISSUER')"))[0] as { insertId: number };
+  const call = async (id: number, origin?: string) => {
+    const headers = { cookie: 'courtside_staff=' + await createSession(id), ...(origin ? { origin } : {}) };
+    return (origin ? await agentsChange(new Request('http://localhost:3000/api', { method: 'POST', headers, body: '{"action":"leader","name":"X"}' })) : await agentsRoute(new Request('http://localhost:3000/api', { headers }))).status;
+  };
+  assert.deepEqual([await call(insertId), await call(insertId, 'http://localhost:3000'), await call(1, 'https://evil.example'), await call(1), await call(1, 'http://localhost:3000')], [403, 403, 403, 200, 200]);
+});
+
+test('an agent coupon gives one season ticket for its exact price', { skip }, async () => {
+  for (const table of ['agent_payments', 'agent_books', 'agents', 'agent_leaders']) await database().query('DELETE FROM ??', [table]);
+  // Six Gallery and two Chair seats on both days, with no season price and no daily sales.
+  for (const day of [1, 2]) await database().query("INSERT INTO match_day_inventory VALUES (?, 'Gallery', 6, 0, 10000, FALSE), (?, 'Chair', 2, 0, 20000, FALSE)", [day, day]);
+  try {
+    assert.ok('ok' in await changeAgents(1, { action: 'load', text: 'Lead,Seller,,1000,7,91,105\nLead,Seller,,1500,7,61,70' }));
+    const [gallery, chair] = (await readAgents()).books;
+    const buyer = (over: Partial<GuestCheckout> = {}) => guest({ name: 'Buyer', mobile: '+919876543210', email: '', policyVersion: 'staff-sale', expectedPricePaise: 100000, expectedDates: dates, ...over });
+    const issue = (coupons: number[], over = {}, details = buyer(), payment = received(coupons.length * details.expectedPricePaise)) => sellFromCoupons(1, { id: randomUUID(), bookId: gallery.id, coupons, ...over }, details, payment);
+
+    // A season ticket needs every day of the event, and the real event.
+    await database().query("UPDATE match_days SET status = 'DRAFT' WHERE id = 2");
+    assert.equal((await issue([91])).error, 'Publish every match day before issuing season tickets. Missing: 3 Jan.');
+    await database().query("UPDATE match_days SET status = 'PUBLISHED' WHERE id = 2");
+    await database().query("UPDATE tournaments SET kind = 'TEST' WHERE id = 1");
+    assert.match((await issue([91])).error!, /test event is live/);
+    await database().query("UPDATE tournaments SET kind = 'REAL' WHERE id = 1");
+
+    // Two people issue the same coupon together, and one of them sends the request twice.
+    const both = await Promise.all([issue([91]), issue([91])]);
+    assert.deepEqual(both.map(({ status }) => status).sort(), [201, 409]);
+    assert.match(both.find(({ error }) => error)!.error!, /^Coupon 91 already has a QR ticket, booking SV/);
+    const id = randomUUID();
+    const [first, again] = [await issue([92, 93], { id }), await issue([92, 93], { id })];
+    assert.deepEqual([first.status, again.status, again.reference], [201, 200, first.reference]);
+
+    const booking = (await readOfficeBooking(first.reference!))!;
+    assert.deepEqual([booking.type, booking.category, booking.quantity, booking.amountPaise, booking.dates, booking.payments[0].method], ['season', 'Gallery', 2, 200000, dates, 'cash']);
+    assert.equal(booking.history[0].reason, 'Agent Seller, ₹1000 Book 7, coupons 92, 93');
+    const [ticket] = (await readTickets((await ticketLink(1, first.reference!)).link!.split('/').pop()!))!.tickets;
+    // The gate lets the buyer in, and a ticket that was used cannot be cancelled to free its coupon.
+    const winner = both.find(({ status }) => status === 201)!.reference!;
+    const [entered] = (await readTickets((await ticketLink(1, winner)).link!.split('/').pop()!))!.tickets;
+    assert.equal((await scan(entered.qr)).result, 'ALLOWED');
+    assert.equal((await cancelSale(1, winner, 'Too late')).status, 409);
+
+    // A coupon ticked as sold earlier can still get its ticket, and is counted once.
+    assert.ok('ok' in await changeAgents(1, { action: 'sold', bookId: gallery.id, added: [94], removed: [] }));
+    assert.equal((await issue([94])).status, 201);
+    let [book] = (await readAgents()).books;
+    assert.deepEqual([book.sold, book.issued], [[91, 92, 93, 94], [91, 92, 93, 94]]);
+    assert.deepEqual(await changeAgents(1, { action: 'sold', bookId: gallery.id, added: [], removed: [92] }), { error: 'Coupon 92 has a QR ticket. Cancel that booking first.' });
+
+    // The coupon price must match, the coupon must be in the book, and seats are never oversold.
+    assert.equal((await issue([95], {}, buyer({ expectedPricePaise: 1 }))).status, 409);
+    assert.equal((await issue([106])).error, 'Coupon 106 is not in this book.');
+    assert.equal((await issue([95, 96, 97])).error, 'Please reduce the ticket quantity.');
+    assert.equal((await issue([61], { bookId: chair.id }, buyer({ expectedPricePaise: 150000 }))).status, 201);
+    assert.deepEqual((await salesByStaff()).map(({ tickets, cashPaise, agentPaise }) => [tickets, cashPaise, agentPaise]), [[5, 550000, 0]]);
+    assert.ok((await exportBookings(1)).includes('"Seller: coupon 92, 93"'));
+
+    // Cancelling frees the coupons and the seats.
+    assert.equal((await cancelSale(1, first.reference!, 'Wrong buyer')).status, 200);
+    [book] = (await readAgents()).books;
+    assert.deepEqual([book.sold, (await scan(ticket.qr)).result], [[91, 94], 'BLOCKED']);
+    assert.equal((await issue([92, 93, 95, 96])).status, 201);
+    assert.equal((await issue([97])).error, 'This category is sold out.');
+
+    // Ticket issuers can do this, without seeing mobile numbers or money. Scanners cannot.
+    const { insertId } = (await database().query("INSERT INTO staff (email, password_hash, role) VALUES ('coupon-issuer@example.test', 'x', 'ISSUER')"))[0] as { insertId: number };
+    const headers = async (staff: number) => ({ origin: 'http://localhost:3000', cookie: 'courtside_staff=' + await createSession(staff) });
+    const list = async (staff: number) => await salesRoute(new Request('http://localhost:3000/api/admin/sales?agents', { headers: await headers(staff) }));
+    assert.deepEqual(Object.keys((await (await list(insertId)).json()).agents[0]), ['id', 'name', 'leader', 'books']);
+    assert.equal((await couponAgents())[0].leader, 'Lead');
+    assert.equal((await list(2)).status, 403);
+    const send = async (body: object) => (await sellRoute(new Request('http://localhost:3000/api/admin/sales', { method: 'POST', headers: await headers(insertId), body: JSON.stringify(body) }))).status;
+    const request = { id: randomUUID(), bookId: chair.id, coupons: [62], payment: { method: 'cash', amountPaise: 150000 }, guest: { name: 'Buyer', mobile: '9876543210', email: '', expectedPricePaise: 150000, expectedDates: dates } };
+    assert.deepEqual([await send({ ...request, coupons: [62, 62] }), await send({ ...request, coupons: [] }), await send({ ...request, payment: undefined }), await send(request)], [400, 400, 400, 201]);
+  } finally {
+    await database().query("UPDATE tournaments SET kind = 'REAL' WHERE id = 1");
+    await database().query("UPDATE match_days SET status = 'PUBLISHED' WHERE id = 2");
+    await database().query("DELETE FROM match_day_inventory WHERE category <> 'VIP'");
+  }
+});
+
+test('money received with an agent ticket is saved as the payment of the agent', { skip }, async () => {
+  for (const table of ['agent_payments', 'agent_books', 'agents', 'agent_leaders']) await database().query('DELETE FROM ??', [table]);
+  for (const day of [1, 2]) await database().query("INSERT INTO match_day_inventory VALUES (?, 'Gallery', 9, 0, NULL, FALSE)", [day]);
+  try {
+    assert.ok('ok' in await changeAgents(1, { action: 'load', text: 'Lead,Seller,,1000,7,91,105\nLead,Other,,1000,8,106,120' }));
+    const [book, otherBook] = (await readAgents()).books;
+    const buyer = guest({ policyVersion: 'staff-sale', expectedPricePaise: 100000, expectedDates: dates });
+    const issue = (coupons: number[], payment: ManualPayment, bookId = book.id) => sellFromCoupons(1, { id: randomUUID(), bookId, coupons }, buyer, payment);
+    const paid = async () => (await readAgents()).payments.map(({ amountPaise, note, booking }) => [amountPaise, note, booking]);
+
+    const cash = await issue([91, 92], received(200000));
+    const byUpi = await issue([93], upi('412345678901', 100000));
+    assert.deepEqual([cash.status, byUpi.status], [201, 201]);
+    assert.deepEqual(await paid(), [[200000, 'Cash', cash.reference], [100000, 'UPI 412345678901', byUpi.reference]]);
+    // A wrong amount or a used UPI reference leaves nothing behind.
+    assert.equal((await issue([94], received(50000))).error, 'The amount received must be exactly ₹1000.');
+    assert.match((await issue([110], upi('412345678901', 100000), otherBook.id)).error!, /already used/);
+    assert.deepEqual([(await readAgents()).books[0].sold, (await paid()).length], [[91, 92, 93], 2]);
+    const totals = async () => (await salesByStaff()).map(({ cashPaise, upiPaise, agentPaise }) => [cashPaise, upiPaise, agentPaise])[0];
+    assert.deepEqual(await totals(), [200000, 100000, 0]);
+
+    // A ticket always has its money, so that payment stays until the booking is cancelled.
+    const own = (await readAgents()).payments.find(({ booking }) => booking === cash.reference)!;
+    assert.deepEqual(await changeAgents(1, { action: 'removePayment', id: own.id }), { error: 'This money belongs to a QR ticket. Cancel that booking instead.' });
+    assert.deepEqual(await totals(), [200000, 100000, 0]);
+
+    // The agent pays for another buyer in the same UPI transfer. A direct sale and another agent cannot use that number, even after the first booking is cancelled.
+    const second = await issue([94], upi('412345678901', 100000));
+    assert.equal(second.status, 201);
+    assert.equal((await cancelSale(1, byUpi.reference!, 'Wrong buyer')).status, 200);
+    assert.deepEqual([await paid(), (await readAgents()).books[0].sold], [[[200000, 'Cash', cash.reference], [100000, 'UPI 412345678901', second.reference]], [91, 92, 94]]);
+    assert.match((await issue([110], upi('412345678901', 100000), otherBook.id)).error!, new RegExp('already used for booking ' + second.reference));
+    assert.match((await sellTickets(1, daily(), guest(), upi('412345678901'))).error!, /already used/);
+    assert.equal((await issue([93], upi('412345678901', 100000))).status, 201);
+    // Once none of these bookings is left, the number is free again.
+    for (const { booking } of (await readAgents()).payments.filter(({ note }) => note.startsWith('UPI'))) assert.equal((await cancelSale(1, booking!, 'Wrong buyer')).status, 200);
+    assert.equal((await issue([110], upi('412345678901', 100000), otherBook.id)).status, 201);
+  } finally { await database().query("DELETE FROM match_day_inventory WHERE category <> 'VIP'"); }
+});
+
+test('with daily tickets off, only season tickets can be sold and days need no price', { skip }, async () => {
+  const call = async (route: typeof dailySwitch, method: string, body?: object, staff = 1) => await route(new Request('http://localhost:3000/api/admin/inventory?event=1', {
+    method, headers: { origin: 'http://localhost:3000', cookie: 'courtside_staff=' + await createSession(staff) }, ...(body ? { body: JSON.stringify(body) } : {}),
+  }));
+  const day = { type: 'daily', category: 'Chair', date: dates[0], capacity: 5, printedReserved: 0 };
+  try {
+    assert.deepEqual([(await readCatalog())!.dailyTickets, (await readCatalog())!.days[0].availability.VIP.status], [true, 'Available']);
+    assert.deepEqual([(await call(dailySwitch, 'PATCH', { dailyTickets: false }, 2)).status, (await call(dailySwitch, 'PATCH', { dailyTickets: 'no' })).status], [403, 400]);
+    assert.equal((await call(dailySwitch, 'PATCH', { dailyTickets: false })).status, 200);
+    const catalog = (await readCatalog())!;
+    assert.deepEqual([catalog.dailyTickets, catalog.days.map(({ availability }) => availability.VIP.status), catalog.season.VIP.status], [false, ['Sales Closed', 'Sales Closed'], 'Available']);
+    assert.equal((await (await call(inventoryList, 'GET')).json()).dailyTickets, false);
+    const refused = await createHold(daily(), guest());
+    assert.ok('error' in refused && refused.error === 'Daily tickets are not on sale. Choose a season ticket.');
+    assert.match((await sellTickets(1, daily(), guest(), received(50000))).error!, /not on sale/);
+    const season: HoldRequest = { id: randomUUID(), type: 'season', category: 'VIP', date: null, quantity: 1 };
+    assert.equal((await createHold(season, guest({ expectedPricePaise: 80000, expectedDates: dates }))).status, 201);
+
+    // Seats alone are enough, but a day cannot be put on sale without a price.
+    assert.deepEqual([(await call(inventoryRoute, 'PUT', { ...day, pricePaise: null, salesOpen: false })).status, (await call(inventoryRoute, 'PUT', { ...day, pricePaise: null, salesOpen: true })).status,
+      (await call(inventoryRoute, 'PUT', { type: 'season', category: 'Chair', pricePaise: null, salesOpen: false })).status], [200, 400, 400]);
+    assert.equal((await call(dailySwitch, 'PATCH', { dailyTickets: true })).status, 200);
+    assert.deepEqual([(await readCatalog())!.days[0].availability.VIP.status, (await readCatalog())!.days[0].availability.Chair.status], ['Available', 'Sales Closed']);
+  } finally {
+    await database().query('UPDATE tournaments SET daily_tickets = TRUE');
+    await database().query("DELETE FROM match_day_inventory WHERE category <> 'VIP'");
+  }
+});
+
+test('a buyer saved on a coupon lets another person issue its ticket without typing', { skip }, async () => {
+  for (const table of ['agent_payments', 'agent_books', 'agents', 'agent_leaders']) await database().query('DELETE FROM ??', [table]);
+  for (const day of [1, 2]) await database().query("INSERT INTO match_day_inventory VALUES (?, 'Gallery', 9, 0, NULL, FALSE)", [day]);
+  try {
+    assert.ok('ok' in await changeAgents(1, { action: 'load', text: 'Lead,Seller,,1000,7,91,105' }));
+    const [{ id: bookId }] = (await readAgents()).books;
+    const save = (change: object) => changeAgents(1, { action: 'sold', bookId, added: [], removed: [], ...change });
+    const now = async () => { const [{ sold, buyers }] = (await readAgents()).books; return [sold, buyers]; };
+    const anu = { name: 'Anu K', mobile: '+919876543210' };
+
+    // A saved buyer makes the coupon sold. A half-filled one is refused, and saves nothing else either.
+    assert.ok('ok' in await save({ added: [92], buyers: [{ coupon: 93, name: ' Anu   K ', mobile: '98765 43210' }] }));
+    assert.deepEqual(await now(), [[92, 93], { 93: anu }]);
+    assert.deepEqual(await save({ added: [95], buyers: [{ coupon: 94, name: 'Binu', mobile: '' }] }), { error: 'Coupon 94: enter a valid 10-digit mobile number.' });
+    assert.deepEqual(await save({ buyers: [{ coupon: 94, name: '', mobile: '9876543210' }] }), { error: "Coupon 94: enter the buyer's name." });
+    assert.deepEqual(await save({ buyers: [{ coupon: 106, name: 'Binu', mobile: '9876543210' }] }), { error: 'Coupon 106 is not in this book.' });
+    assert.deepEqual(await save({ removed: [93] }), { error: "Coupon 93 has a buyer's name. Clear the name first." });
+    assert.deepEqual(await now(), [[92, 93], { 93: anu }]);
+    // Another admin's older page leaves the name alone, and clearing the name keeps the coupon sold unless it is unticked too.
+    assert.ok('ok' in await save({ added: [93] }));
+    assert.ok('ok' in await save({ removed: [92], buyers: [{ coupon: 92, name: '', mobile: '' }] }));
+    assert.deepEqual(await now(), [[93], { 93: anu }]);
+
+    // The issuer gets the saved buyer and sends it back unchanged. Without confirmed cash or UPI there is no ticket.
+    const { insertId } = (await database().query("INSERT INTO staff (email, password_hash, role) VALUES ('click-issuer@example.test', 'x', 'ISSUER')"))[0] as { insertId: number };
+    const headers = { origin: 'http://localhost:3000', cookie: 'courtside_staff=' + await createSession(insertId) };
+    const { agents: [{ books: [book] }] } = await (await salesRoute(new Request('http://localhost:3000/api/admin/sales?agents', { headers }))).json();
+    assert.deepEqual(book.buyers, { 93: anu });
+    const click = async (payment?: object) => await sellRoute(new Request('http://localhost:3000/api/admin/sales', { method: 'POST', headers, body: JSON.stringify({
+      id: randomUUID(), bookId, coupons: [93], payment, guest: { ...book.buyers[93], email: '', expectedPricePaise: 100000, expectedDates: dates },
+    }) }));
+    for (const payment of [undefined, { method: 'agent', amountPaise: 100000 }, { method: 'bank', reference: 'ABCDEF123', amountPaise: 100000 }]) {
+      const refused = await click(payment);
+      assert.deepEqual([refused.status, await refused.json()], [400, { error: 'Confirm the payment first. Choose Cash or UPI.' }]);
+    }
+    assert.equal((await click({ method: 'upi', reference: '', amountPaise: 100000 })).status, 400);
+    const issued = await click({ method: 'cash', amountPaise: 100000 });
+    assert.equal(issued.status, 201);
+    const { reference } = await issued.json();
+    const booking = (await readOfficeBooking(reference))!;
+    assert.deepEqual([booking.name, booking.mobile, booking.agent, booking.payments[0].method], [anu.name, anu.mobile, 'Seller: coupon 93', 'cash']);
+    assert.deepEqual((await readAgents()).payments.map(({ amountPaise }) => amountPaise), [100000]);
+    assert.deepEqual(await now(), [[93], { 93: anu }]);
+    assert.deepEqual(await save({ buyers: [{ coupon: 93, name: 'Someone Else', mobile: '9876543211' }] }), { error: 'Coupon 93 has a QR ticket. Cancel that booking first.' });
+
+    // The history has no names or numbers. Cancelling takes the buyer off the coupon.
+    const [history] = await database().query("SELECT CAST(details AS CHAR) AS details FROM audit_log WHERE action = 'agents_sold'") as unknown as [{ details: string }[]];
+    assert.ok(history.length && !history.some(({ details }) => /Anu|98765/.test(details)));
+    assert.equal((await cancelSale(1, reference, 'Wrong buyer')).status, 200);
+    assert.deepEqual(await now(), [[], {}]);
+  } finally { await database().query("DELETE FROM match_day_inventory WHERE category <> 'VIP'"); }
+});
+
+test('QR tickets can be found and printed for one agent, matched with the coupon numbers', { skip }, async () => {
+  for (const table of ['agent_payments', 'agent_books', 'agents', 'agent_leaders']) await database().query('DELETE FROM ??', [table]);
+  for (const day of [1, 2]) await database().query("INSERT INTO match_day_inventory VALUES (?, 'Gallery', 9, 0, NULL, FALSE)", [day]);
+  try {
+    assert.ok('ok' in await changeAgents(1, { action: 'load', text: 'Lead,Seller,,1000,7,91,105\nLead,Other,,1000,8,106,120' }));
+    const { agents: [seller, other], books } = await readAgents();
+    const give = async (bookId: number, coupons: number[]) => (await sellFromCoupons(1, { id: randomUUID(), bookId, coupons }, guest({ policyVersion: 'staff-sale', expectedPricePaise: 100000, expectedDates: dates }), received(coupons.length * 100000))).reference!;
+    const ofOther = await give(books[1].id, [110]);
+    const ofSeller = await give(books[0].id, [97, 93]);
+    const [plain] = await issue(...season());
+
+    // The issue page and the Agents page can open the booking of a coupon.
+    assert.deepEqual((await readAgents()).books.map(({ bookings }) => bookings), [{ 93: ofSeller, 97: ofSeller }, { 110: ofOther }]);
+    assert.deepEqual((await couponAgents())[0].books[0].bookings, { 93: ofSeller, 97: ofSeller });
+
+    // Every ticket shows its own coupon in the app: for the office, the gate and the buyer. The ticket itself does not.
+    const coupons = ['93 (₹1,000)', '97 (₹1,000)'];
+    assert.deepEqual((await readOfficeBooking(ofSeller))!.tickets.map(({ coupon }) => coupon), coupons);
+    const set = (await readTickets((await ticketLink(1, ofSeller)).link!.split('/').pop()!))!;
+    assert.deepEqual(set.tickets.map(({ coupon }) => coupon), coupons);
+    assert.deepEqual([(await scan(set.tickets[1].qr)).coupon, (await scan(plain.qr)).coupon], [coupons[1], null]);
+    const drawn = ticketTexts(set, 1, { width: (value: string, _: unknown, size: number) => value.length * size * 0.6, readable: (text: string) => text }).map(({ value }) => value).join(' ');
+    assert.ok(drawn.includes('8043') && !/coupon|\b97\b/i.test(drawn), drawn);
+
+    const list = async (agent: number | null) => (await listPrintable({ date: null, category: null, agent })).map((ticket) => [ticket.serial, ticket.coupon, ticket.agent]);
+    assert.deepEqual(await list(seller.id), [[8042, 93, 'Seller'], [8043, 97, 'Seller']]);
+    assert.deepEqual(await list(null), [[8041, 110, 'Other'], [8042, 93, 'Seller'], [8043, 97, 'Seller'], [plain.serial, null, null]]);
+    const get = async (query: string) => printRoute(new Request('http://localhost:3000/api?perPage=4&' + query, { headers: { cookie: 'courtside_staff=' + await createSession(1) } }));
+    assert.deepEqual([(await get('agent=x')).status, (await get('agent=999999')).status], [400, 409]);
+    const { count, first, last } = JSON.parse((await get('agent=' + seller.id)).headers.get('x-tickets')!);
+    assert.deepEqual([count, first, last], [2, 8042, 8043]);
+
+    // The Bookings page and its download show one agent, also together with a search.
+    const bookings = async (agent: number | null, search = '', filter: 'all' | 'problems' = 'all') => (await findBookings(search, filter, false, agent)).bookings.map(({ reference, agent: from }) => [reference, from]);
+    assert.deepEqual(await bookings(seller.id), [[ofSeller, 'Seller: coupon 93, 97']]);
+    assert.deepEqual([(await bookings(null)).length, await bookings(seller.id, ofOther), await bookings(other.id, ofOther), await bookings(seller.id, '', 'problems')], [3, [], [[ofOther, 'Other: coupon 110']], []]);
+    assert.equal((await readOfficeBooking(ofSeller))!.agent, 'Seller: coupon 93, 97');
+    const search = async (agent: unknown) => searchRoute(await asStaff(1, { search: '', agent }));
+    assert.deepEqual([(await search('1')).status, (await search(-1)).status, (await (await search(other.id)).json()).bookings.length], [400, 400, 1]);
+    const file = async (query: string) => exportRoute(new Request('http://localhost:3000/api?' + query, { headers: { cookie: 'courtside_staff=' + await createSession(1) } }));
+    const lines = async (query: string) => (await (await file(query)).text()).trim().split('\r\n').length - 1;
+    assert.deepEqual([(await file('agent=x')).status, await lines('agent=' + seller.id), await lines('')], [400, 1, 3]);
+
+    // A cancelled ticket leaves the print list, and its coupon can get a new one.
+    assert.equal((await cancelSale(1, ofOther, 'Wrong buyer')).status, 200);
+    assert.deepEqual([await list(other.id), (await readAgents()).books[1].bookings], [[], {}]);
+  } finally { await database().query("DELETE FROM match_day_inventory WHERE category <> 'VIP'"); }
+});
+
+test('an admin can turn selling by us off, and coupons and website orders still work', { skip }, async () => {
+  for (const table of ['agent_payments', 'agent_books', 'agents', 'agent_leaders']) await database().query('DELETE FROM ??', [table]);
+  for (const day of [1, 2]) await database().query("INSERT INTO match_day_inventory VALUES (?, 'Gallery', 9, 0, NULL, FALSE)", [day]);
+  const turn = async (directSales: boolean, staff = 1) => (await dailySwitch(new Request('http://localhost:3000/api/admin/inventory?event=1', {
+    method: 'PATCH', headers: { origin: 'http://localhost:3000', cookie: 'courtside_staff=' + await createSession(staff) }, body: JSON.stringify({ directSales }),
+  }))).status;
+  const shown = async () => (await (await salesRoute(new Request('http://localhost:3000/api/admin/sales?agents', { headers: { cookie: 'courtside_staff=' + await createSession(1) } }))).json()).directSales;
+  try {
+    assert.ok('ok' in await changeAgents(1, { action: 'load', text: 'Lead,Seller,,1000,7,91,105' }));
+    const [book] = (await readAgents()).books, before = daily(), left = await vipLeft();
+    assert.equal((await sellTickets(1, before, guest(), received(50000))).status, 201);
+    assert.deepEqual([await shown(), await turn(false, 2), await turn(false), await shown()], [true, 403, 200, false]);
+
+    // Nothing is sold or kept, but a repeated request for a sale made earlier still gets its answer.
+    assert.equal((await sellTickets(1, daily(), guest(), received(50000))).error, 'Selling by us is off. An admin can turn it on in Tournament setup.');
+    assert.equal((await sellTickets(1, before, guest(), received(50000))).status, 200);
+    assert.deepEqual(await vipLeft(), [left[0]! - 1, left[1]]);
+    assert.equal((await sellFromCoupons(1, { id: randomUUID(), bookId: book.id, coupons: [91] }, guest({ policyVersion: 'staff-sale', expectedPricePaise: 100000, expectedDates: dates }), received(100000))).status, 201);
+    await whatsappMode();
+    const { reference } = await reserve(daily());
+    assert.equal((await issueOrder(1, reference!, upi('412345678902'))).status, 200);
+    assert.deepEqual([await turn(true), (await sellTickets(1, daily(), guest(), received(50000))).status], [200, 201]);
+  } finally {
+    await database().query('UPDATE tournaments SET direct_sales = TRUE');
+    await database().query("DELETE FROM match_day_inventory WHERE category <> 'VIP'");
+  }
+});
+
+test('ticket numbers are a secret code and a 3-digit ending, and the gate list has the rule for them', { skip }, async () => {
+  const save = async (over: object = {}, staff = 1) => (await numbersChange(new Request('http://localhost:3000/api/admin/ticket-numbers?event=1', {
+    method: 'PUT', headers: { origin: 'http://localhost:3000', cookie: 'courtside_staff=' + await createSession(staff) }, body: JSON.stringify({ code: '12ab3c', first: 136, last: 141, ...over }),
+  }))).status;
+  try {
+    const [old] = await issue(daily());
+    assert.deepEqual([await save({}, 2), await save({ last: 1000 }), await save()], [403, 400, 200]);
+    assert.equal((await numbersRoute(new Request('http://localhost:3000/api', { headers: { cookie: 'courtside_staff=' + await createSession(2) } }))).status, 403);
+    assert.deepEqual(await readTicketNumbers('live'), { code: '12AB3C', first: 136, last: 141, next: 136, given: 0 });
+
+    const [one, two] = await issue(daily(2));
+    const [three] = await issue(...season());
+    const [other] = await issue({ ...daily(), type: 'daily', date: dates[1] }, guest({ expectedDates: [dates[1]] }));
+    assert.deepEqual([old, one, two, three, other].map(({ label }) => label), ['8041', '12AB3C136', '12AB3C137', '12AB3C138', '12AB3C139']);
+    const scanned = await scan(three.qr);
+    assert.deepEqual([scanned.result, scanned.label], ['ALLOWED', '12AB3C138']);
+    assert.equal((await scan(old.qr)).label, '8041');
+    for (const text of ['137', '12ab3c137']) {
+      const found = (await findBookings(text, 'all')).bookings;
+      assert.deepEqual([found.length, (await readOfficeBooking(found[0].reference))!.tickets.map(({ label }) => label)], [1, ['12AB3C136', '12AB3C137']], text);
+    }
+
+    // The rule names only numbers that were really given, without the blocked one and the one for another day.
+    await database().query("UPDATE tickets SET status = 'BLOCKED' WHERE serial = 137");
+    const list = await gateList(1, dates[0]);
+    assert.deepEqual(list.ranges, [{ code: '12AB3C', first: 136, last: 139, stopped: '137, 139' }, { code: '', first: 8041, last: 8041, stopped: '' }]);
+    assert.ok(gateListCsv(list).includes('"12AB3C136"'));
+    const print = await printRoute(new Request('http://localhost:3000/api?perPage=4&from=12AB3C136&to=138', { headers: { cookie: 'courtside_staff=' + await createSession(1) } }));
+    assert.deepEqual(JSON.parse(print.headers.get('x-tickets')!), { count: 2, first: 136, last: 138, missing: '' });
+
+    // Given numbers are never given twice, and the code can still change for new tickets.
+    assert.deepEqual([await save({ first: 200, last: 300 }), await save({ last: 138 }), await save({ code: 'NEWX' })], [409, 409, 200]);
+    assert.equal((await issue(daily()))[0].label, 'NEWX140');
+
+    // At the last number a sale is refused completely, until an admin adds more.
+    const left = await vipLeft();
+    const refused = await sellTickets(1, daily(2), guest(), received(100000));
+    assert.deepEqual([refused.status, refused.error], [409, 'All ticket numbers up to 141 are used. An admin can raise the last number in Tournament setup.']);
+    assert.deepEqual([await vipLeft(), (await readTicketNumbers('live'))!.next], [left, 141]);
+    assert.equal(await save({ code: 'NEWX', last: 142 }), 200);
+    assert.equal((await sellTickets(1, daily(2), guest(), received(100000))).status, 201);
+  } finally {
+    await database().query("UPDATE tournaments SET serial_code = '', serial_start = 8041, serial_last = NULL WHERE id = 1");
+  }
 });

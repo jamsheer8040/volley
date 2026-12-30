@@ -1,56 +1,61 @@
 import type { RowDataPacket } from 'mysql2/promise';
+import { withCoupon } from './agents.ts';
 import { recordAudit } from './audit.ts';
 import { bookingToken } from './booking-keys.ts';
 import { database, inTransaction } from './db.ts';
 import { ticketCategories, type Category } from './inventory.ts';
+import { isPerPage, type PerPage } from './print-layouts.ts';
 import { isCalendarDate } from './schedule.ts';
-import { parseSerials } from './serials.ts';
-import { ticketSheets, type PerPage, type PrintTicket } from './ticket-pdf.ts';
+import { parseSerials, withoutCode } from './serials.ts';
+import { ticketSheets, type PrintTicket } from './ticket-pdf.ts';
 import { readTickets } from './tickets.ts';
 
 export const printLimit = 400;
-type TicketFilter = { date: string | null; category: Category | null };
+type TicketFilter = { date: string | null; category: Category | null; agent?: number | null };
 // "serials" are tickets picked one by one. The day, category and number range are not used then.
 export type PrintChoice = TicketFilter & { perPage: PerPage; from: number | null; to: number | null; serials: number[] | null };
-export type PrintableTicket = { serial: number; name: string; mobile: string; category: Category; type: 'daily' | 'season' };
+export type PrintableTicket = { serial: number; label: string; name: string; mobile: string; category: Category; type: 'daily' | 'season'; coupon: number | null; agent: string | null };
 
 export function parseTicketFilter(params: URLSearchParams): TicketFilter | { error: string } {
   const date = params.get('date') || null, category = params.get('category') || null;
   if (date && !isCalendarDate(date)) return { error: 'Choose a match day.' };
   if (category && !ticketCategories.includes(category as Category)) return { error: 'Choose a ticket category.' };
-  return { date, category: category as Category | null };
+  const agent = params.get('agent') || null;
+  if (agent && !/^\d{1,15}$/.test(agent)) return { error: 'Choose an agent.' };
+  return { date, category: category as Category | null, agent: agent ? Number(agent) : null };
 }
 
 export function parsePrintChoice(params: URLSearchParams): PrintChoice | { error: string } {
   const filter = parseTicketFilter(params), perPage = Number(params.get('perPage'));
-  if (perPage !== 1 && perPage !== 2 && perPage !== 4) return { error: 'Choose 1, 2 or 4 tickets on a page.' };
+  if (!isPerPage(perPage)) return { error: 'Choose 1, 2, 4 or 8 tickets on a page.' };
   if ('error' in filter) return filter;
   const chosen = params.get('serials'), serials = chosen === null ? null : parseSerials(chosen);
-  if (chosen !== null && !serials?.length) return { error: 'Choose tickets, or enter numbers like 8041, 8045, 8050-8060.' };
-  const [from, to] = ['from', 'to'].map((name) => params.get(name) || null);
-  if ([from, to].some((serial) => serial && !/^\d{1,9}$/.test(serial))) return { error: 'Enter ticket numbers like 8041.' };
+  if (chosen !== null && !serials?.length) return { error: 'Choose tickets, or enter numbers like 136, 140, 150-160.' };
+  const [from, to] = ['from', 'to'].map((name) => withoutCode(params.get(name) ?? '') || null);
+  if ([from, to].some((serial) => serial && !/^\d{1,9}$/.test(serial))) return { error: 'Enter ticket numbers like 136.' };
   if (from && to && Number(from) > Number(to)) return { error: 'The first number must be smaller than the last number.' };
   return { ...filter, perPage, serials, from: from ? Number(from) : null, to: to ? Number(to) : null };
 }
 
 // Valid paid tickets of the live event, always in serial number order.
-async function findPrintable({ date, category, from = null, to = null, serials = null }: TicketFilter & Partial<PrintChoice>) {
+async function findPrintable({ date, category, agent = null, from = null, to = null, serials = null }: TicketFilter & Partial<PrintChoice>) {
   const [rows] = await database().query<(RowDataPacket & PrintableTicket & { holdId: string })[]>(`
-    SELECT tickets.hold_id AS holdId, tickets.serial, cg.name, RIGHT(cg.mobile, 4) AS mobile, ch.category, ch.ticket_type AS type
+    SELECT tickets.hold_id AS holdId, tickets.serial, CONCAT(tickets.serial_code, tickets.serial) AS label, cg.name, RIGHT(cg.mobile, 4) AS mobile, ch.category, ch.ticket_type AS type, c.coupon, c.agent
     FROM tickets JOIN bookings AS b ON b.hold_id = tickets.hold_id JOIN checkout_guests AS cg ON cg.hold_id = b.hold_id
     JOIN checkout_holds AS ch ON ch.id = b.hold_id JOIN tournaments AS t ON t.id = tickets.tournament_id
+    ${withCoupon}
     WHERE t.active_slot = 1 AND b.status = 'PAID' AND tickets.status = 'VALID' AND ${serials ? 'tickets.serial IN (?)' : `
-      (? IS NULL OR ch.category = ?) AND (? IS NULL OR tickets.serial >= ?) AND (? IS NULL OR tickets.serial <= ?)
+      (? IS NULL OR c.agentId = ?) AND (? IS NULL OR ch.category = ?) AND (? IS NULL OR tickets.serial >= ?) AND (? IS NULL OR tickets.serial <= ?)
       AND (? IS NULL OR EXISTS (SELECT 1 FROM checkout_hold_days AS chd JOIN match_days AS md ON md.id = chd.match_day_id
         WHERE chd.hold_id = b.hold_id AND md.local_date = ? AND md.status = 'PUBLISHED'))`}
     ORDER BY tickets.serial
-  `, serials ? [serials] : [category, category, from, from, to, to, date, date]);
+  `, serials ? [serials] : [agent, agent, category, category, from, from, to, to, date, date]);
   return rows;
 }
 
 // The list staff pick tickets from. Only the last four digits of the mobile number are needed to tell people apart.
 export const listPrintable = async (filter: TicketFilter): Promise<PrintableTicket[]> =>
-  (await findPrintable(filter)).map(({ serial, name, mobile, category, type }) => ({ serial, name, mobile, category, type }));
+  (await findPrintable(filter)).map(({ serial, label, name, mobile, category, type, coupon, agent }) => ({ serial, label, name, mobile, category, type, coupon, agent }));
 
 export async function printTickets(staffId: number, choice: PrintChoice) {
   const { perPage, serials } = choice;

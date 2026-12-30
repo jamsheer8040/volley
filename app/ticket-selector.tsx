@@ -40,7 +40,7 @@ function CategoryIcon({ category }: { category: Category }) {
 type Props = { catalog?: Catalog | null; checkoutEnabled?: boolean; byWhatsapp?: boolean; ticketLimit?: number; testMode?: boolean };
 
 export default function TicketSelector({ catalog, checkoutEnabled = false, byWhatsapp = false, ticketLimit = 99, testMode = false }: Props) {
-  const [type, setType] = useState<'daily' | 'season'>('daily');
+  const [chosenType, setType] = useState<'daily' | 'season'>('daily');
   const [day, setDay] = useState(0);
   const [selection, setSelection] = useState<{ category: Category; count: number }>();
   const [blockedCategory, setBlockedCategory] = useState<Category>();
@@ -49,6 +49,8 @@ export default function TicketSelector({ catalog, checkoutEnabled = false, byWha
   const selected = categories.find(({ name }) => name === selection?.category);
   const count = selection?.count ?? 0;
   const preview = catalog === undefined;
+  const daily = catalog?.dailyTickets ?? true;
+  const type = daily ? chosenType : 'season';
   const days = preview ? previewDays : (catalog?.days ?? []).map(({ date, note }) => {
     const at = new Date(date);
     return { weekday: weekdayFormat.format(at), date: dateFormat.format(at), event: note ?? 'Match day' };
@@ -99,7 +101,7 @@ export default function TicketSelector({ catalog, checkoutEnabled = false, byWha
       </div>
       <fieldset className="ticket-types" disabled={activeHold}>
         <legend className="sr-only">Ticket type</legend>
-        <label><input type="radio" name="ticket-type" checked={type === 'daily'} onChange={() => { setType('daily'); clearSelection(); }} /><span>▦ Daily ticket</span></label>
+        {daily && <label><input type="radio" name="ticket-type" checked={type === 'daily'} onChange={() => { setType('daily'); clearSelection(); }} /><span>▦ Daily ticket</span></label>}
         <label><input type="radio" name="ticket-type" checked={type === 'season'} onChange={() => { setType('season'); clearSelection(); }} /><span>✦ Season pass</span></label>
       </fieldset>
       <fieldset className="dates" id="schedule" disabled={activeHold}>

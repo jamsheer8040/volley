@@ -7,9 +7,11 @@ export type Catalog = {
   tournament: { name: string; venue: string; startDate: string; endDate: string; test: boolean };
   days: { date: string; note: string | null; availability: CategoryAvailability }[];
   season: CategoryAvailability;
+  // Off when the event sells season tickets only.
+  dailyTickets: boolean;
 };
 
-type TournamentRow = RowDataPacket & Omit<Catalog['tournament'], 'test'> & { kind: string; id: number; timeZone: string };
+type TournamentRow = RowDataPacket & Omit<Catalog['tournament'], 'test'> & { kind: string; id: number; timeZone: string; dailyTickets: number };
 type DayRow = RowDataPacket & AdmissionDay & { id: number; note: string | null; previousDate: string | null };
 type InventoryRow = RowDataPacket & DayInventory & { matchDayId: number };
 
@@ -19,7 +21,7 @@ export async function readCatalog(now = new Date()): Promise<Catalog | null> {
     await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     await connection.query('START TRANSACTION READ ONLY');
     const [[tournament]] = await connection.query<TournamentRow[]>(`
-      SELECT id, name, venue, start_date AS startDate, end_date AS endDate, time_zone AS timeZone, kind
+      SELECT id, name, venue, start_date AS startDate, end_date AS endDate, time_zone AS timeZone, kind, daily_tickets AS dailyTickets
       FROM tournaments WHERE active_slot = 1
     `);
     if (!tournament) { await connection.commit(); return null; }
@@ -45,8 +47,9 @@ export async function readCatalog(now = new Date()): Promise<Catalog | null> {
     const allocations = eligibleDays.map(({ id }) => inventory.filter(({ matchDayId }) => matchDayId === id));
     return {
       tournament: { name: tournament.name, venue: tournament.venue, startDate: tournament.startDate, endDate: tournament.endDate, test: tournament.kind === 'TEST' },
-      days: eligibleDays.map(({ date, note, previousDate }, index) => ({ date, note: changeNote(note, previousDate), availability: dailyAvailability(allocations[index]) })),
+      days: eligibleDays.map(({ date, note, previousDate }, index) => ({ date, note: changeNote(note, previousDate), availability: dailyAvailability(tournament.dailyTickets ? allocations[index] : []) })),
       season: seasonAvailability(season, allocations),
+      dailyTickets: Boolean(tournament.dailyTickets),
     };
   } catch (error) {
     await connection.rollback();

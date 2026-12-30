@@ -17,5 +17,8 @@ export const formatDate = (date: string) => new Date(date + 'T00:00:00Z').toLoca
   day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
 });
 
+// Indian numbers are saved with +91, and shown and typed without it.
+export const phone = (mobile: string | null) => mobile?.replace(/^\+91/, '') ?? '';
+
 // Lets a panel share the page's busy state, messages and sign-out handling.
 export type PanelProps = { busy: boolean; run: (action: () => Promise<void>) => Promise<void>; setNotice: (text: string) => void };

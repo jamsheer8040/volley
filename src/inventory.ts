@@ -11,10 +11,11 @@ export type DayInventory = {
   capacity: number;
   printedReserved: number;
   heldQuantity?: number | string;
-  pricePaise: number;
+  // Not set while the event sells season tickets only.
+  pricePaise: number | null;
   salesOpen: boolean;
 };
-export type SeasonProduct = Pick<DayInventory, 'category' | 'pricePaise' | 'salesOpen'>;
+export type SeasonProduct = { category: Category; pricePaise: number; salesOpen: boolean };
 
 export function isCategory(value: unknown): value is Category {
   return typeof value === 'string' && ticketCategories.some((category) => category === value);

@@ -1,4 +1,5 @@
 import type { RowDataPacket } from 'mysql2/promise';
+import { withCoupon } from './agents.ts';
 import { recordAudit } from './audit.ts';
 import { bookingToken } from './booking-keys.ts';
 import { activeDays, bookedDays, type BookingStatus } from './bookings.ts';
@@ -12,10 +13,11 @@ import { readTickets, type TicketSet } from './tickets.ts';
 export type BookingSummary = {
   reference: string; status: BookingStatus; name: string; email: string; mobile: string; category: Category;
   type: 'daily' | 'season'; quantity: number; amountPaise: number; createdAt: string; problems: number; test: boolean; channel: Channel;
+  agent: string | null;
 };
 export type BookingDetail = BookingSummary & {
   paidAt: string | null; expiresAt: string; dates: string[]; timeZone: string; canCheck: boolean;
-  tickets: { sequence: number; serial: number; status: 'VALID' | 'BLOCKED'; entries: { date: string; at: string; staff: string; counts: boolean }[] }[];
+  tickets: { sequence: number; serial: number; label: string; coupon: string | null; status: 'VALID' | 'BLOCKED'; entries: { date: string; at: string; staff: string; counts: boolean }[] }[];
   payments: {
     id: string; amountPaise: number; currency: string; status: string; method: string | null; issue: string | null;
     at: string; resolvedAt: string | null; resolvedBy: string | null; note: string | null;
@@ -35,7 +37,9 @@ const summary = `
     IF(b.status = 'PENDING_PAYMENT' AND ch.expires_at <= UTC_TIMESTAMP(3), 'EXPIRED', b.status) AS status,
     cg.name, cg.email, cg.mobile, ch.category, ch.ticket_type AS type, ch.quantity, t.time_zone AS timeZone,
     (SELECT COUNT(*) FROM payments AS p WHERE p.hold_id = b.hold_id AND p.issue IS NOT NULL AND p.resolved_at IS NULL) AS problems,
-    EXISTS (SELECT 1 FROM payments AS p WHERE p.id = b.fulfilled_payment_id AND p.method = 'test') AS test
+    EXISTS (SELECT 1 FROM payments AS p WHERE p.id = b.fulfilled_payment_id AND p.method = 'test') AS test,
+    (SELECT CONCAT(MIN(a.name), ': coupon ', GROUP_CONCAT(sc.coupon ORDER BY sc.coupon SEPARATOR ', ')) FROM agent_sold_coupons AS sc
+      JOIN agent_books AS ab ON ab.id = sc.book_id JOIN agents AS a ON a.id = ab.agent_id WHERE sc.hold_id = b.hold_id) AS agent
   FROM bookings AS b JOIN checkout_holds AS ch ON ch.id = b.hold_id
   JOIN checkout_guests AS cg ON cg.hold_id = b.hold_id JOIN tournaments AS t ON t.id = ch.tournament_id
   WHERE t.active_slot = 1`;
@@ -44,16 +48,19 @@ type SummaryRow = RowDataPacket & Omit<BookingDetail, 'test'> & { holdId: string
 const toSummary = (row: SummaryRow): BookingSummary => ({
   reference: row.reference, status: row.status, name: row.name, email: row.email, mobile: row.mobile, category: row.category,
   type: row.type, quantity: row.quantity, amountPaise: Number(row.amountPaise), createdAt: utc(row.createdAt),
-  problems: Number(row.problems), test: Boolean(row.test), channel: row.channel,
+  problems: Number(row.problems), test: Boolean(row.test), channel: row.channel, agent: row.agent,
 });
 
 // Ticket issuers only see WhatsApp orders and tickets sold by staff, not online customers.
 const manualOnly = "AND b.channel <> 'ONLINE'";
+const ofAgent = 'AND b.hold_id IN (SELECT sc.hold_id FROM agent_sold_coupons AS sc JOIN agent_books AS ab ON ab.id = sc.book_id WHERE ab.agent_id = ?)';
 
-// Searches a reference, ticket number, serial number, name, email or mobile. No search text lists the latest bookings.
-export async function findBookings(search: string, filter: BookingFilter, issuer = false) {
+// Searches a reference, ticket number with or without the secret code, name, email or mobile. No search text lists the latest bookings.
+export async function findBookings(search: string, filter: BookingFilter, issuer = false, agent: number | null = null) {
   const text = search.trim();
-  const conditions: string[] = [], values: string[] = [];
+  const conditions: string[] = [], values: (string | number)[] = agent ? [agent] : [];
+  // One agent's buyers are checked against the coupon books, so show them all.
+  const limit = agent ? 500 : searchLimit;
   if (text) {
     const like = (value: string) => '%' + value.replace(/[\\%_]/g, '\\$&') + '%';
     conditions.push('cg.name LIKE ?', 'cg.email LIKE ?');
@@ -62,13 +69,14 @@ export async function findBookings(search: string, filter: BookingFilter, issuer
     if (reference) { conditions.push('b.reference LIKE ?'); values.push(reference + '%'); }
     // Customers type numbers with or without a country code or leading zero, so compare the last ten digits.
     const digits = text.replace(/[ ()+-]/g, '');
-    if (/^\d{4,6}$/.test(text)) { conditions.push('b.hold_id IN (SELECT hold_id FROM tickets WHERE serial = ?)'); values.push(text); }
+    if (/^[A-Z0-9]*[A-Z]\d{3,6}$/i.test(text)) { conditions.push('b.hold_id IN (SELECT hold_id FROM tickets WHERE CONCAT(serial_code, serial) = ?)'); values.push(text.toUpperCase()); }
+    if (/^\d{3,6}$/.test(text)) { conditions.push('b.hold_id IN (SELECT hold_id FROM tickets WHERE serial = ?)'); values.push(text); }
     if (/^\d{4,15}$/.test(digits)) { conditions.push('cg.mobile LIKE ?'); values.push('%' + digits.slice(-10) + '%'); }
   }
   const [rows] = await database().execute<SummaryRow[]>(`
-    SELECT * FROM (${summary} ${issuer ? manualOnly : ''} ${conditions.length ? `AND (${conditions.join(' OR ')})` : ''}) AS found
+    SELECT * FROM (${summary} ${issuer ? manualOnly : ''} ${agent ? ofAgent : ''} ${conditions.length ? `AND (${conditions.join(' OR ')})` : ''}) AS found
     ${{ all: '', problems: 'WHERE problems > 0', orders: "WHERE channel = 'WHATSAPP' AND status = 'PENDING_PAYMENT'" }[filter]}
-    ORDER BY channel = 'WHATSAPP' AND status = 'PENDING_PAYMENT' DESC, createdAt DESC LIMIT ${searchLimit + 1}
+    ORDER BY channel = 'WHATSAPP' AND status = 'PENDING_PAYMENT' DESC, createdAt DESC LIMIT ${limit + 1}
   `, values);
   const [[{ problems }]] = await database().query<(RowDataPacket & { problems: number })[]>(`
     SELECT COUNT(DISTINCT p.hold_id) AS problems FROM payments AS p JOIN checkout_holds AS ch ON ch.id = p.hold_id
@@ -77,7 +85,7 @@ export async function findBookings(search: string, filter: BookingFilter, issuer
   const [[{ orders }]] = await database().query<(RowDataPacket & { orders: number })[]>(
     `SELECT COUNT(*) AS orders FROM (${summary} AND b.channel = 'WHATSAPP') AS found WHERE status = 'PENDING_PAYMENT'`,
   );
-  return { bookings: rows.slice(0, searchLimit).map(toSummary), more: rows.length > searchLimit, problems, orders };
+  return { bookings: rows.slice(0, limit).map(toSummary), more: rows.length > limit, problems, orders };
 }
 
 async function findOne(reference: string, issuer = false) {
@@ -91,7 +99,7 @@ export async function readOfficeBooking(reference: string, issuer = false): Prom
   const rows = async (sql: string) => (await database().execute<RowDataPacket[]>(sql, [row.holdId]))[0];
   const [days, tickets, entries, payments, history] = await Promise.all([
     bookedDays(row.holdId),
-    rows('SELECT sequence, serial, status FROM tickets WHERE hold_id = ? ORDER BY sequence'),
+    rows(`SELECT tickets.sequence, serial, CONCAT(serial_code, serial) AS label, c.name AS coupon, status FROM tickets ${withCoupon} WHERE hold_id = ? ORDER BY tickets.sequence`),
     rows(`SELECT tickets.sequence, md.local_date AS date, a.admitted_at AS at, staff.email AS staff, a.entry_scope IS NOT NULL AS counts
       FROM admissions AS a JOIN tickets ON tickets.id = a.ticket_id JOIN match_days AS md ON md.id = a.match_day_id
       JOIN staff ON staff.id = a.staff_id WHERE tickets.hold_id = ? ORDER BY a.admitted_at`),
@@ -105,8 +113,8 @@ export async function readOfficeBooking(reference: string, issuer = false): Prom
   return {
     ...toSummary(row), paidAt: row.paidAt && utc(row.paidAt), expiresAt: utc(row.expiresAt), timeZone: row.timeZone, dates: activeDays(days).map(({ date }) => date),
     canCheck: Boolean(row.orderId) && razorpayReady(),
-    tickets: tickets.map(({ sequence, serial, status }) => ({
-      sequence, serial, status, entries: entries.filter((entry) => entry.sequence === sequence).map(({ date, at, staff, counts }) => ({ date, at: utc(at), staff, counts: Boolean(counts) })),
+    tickets: tickets.map(({ sequence, serial, label, coupon, status }) => ({
+      sequence, serial, label, coupon, status, entries: entries.filter((entry) => entry.sequence === sequence).map(({ date, at, staff, counts }) => ({ date, at: utc(at), staff, counts: Boolean(counts) })),
     })),
     payments: payments.map((payment) => ({
       ...payment, amountPaise: Number(payment.amountPaise), at: utc(payment.at), resolvedAt: payment.resolvedAt && utc(payment.resolvedAt),
@@ -198,7 +206,7 @@ export function csvCell(value: unknown) {
 }
 
 // Paid bookings, cancelled sales and payment problems. Reservations that were never paid are left out.
-export async function exportBookings(staffId: number) {
+export async function exportBookings(staffId: number, agent: number | null = null) {
   const [rows] = await database().query<(SummaryRow & RowDataPacket)[]>(`
     SELECT s.*, p.id AS paymentId, p.method, p.bank_reference AS bankReference,
       (SELECT email FROM staff WHERE staff.id = p.recorded_by) AS issuedBy,
@@ -208,18 +216,18 @@ export async function exportBookings(staffId: number) {
       (SELECT COUNT(*) FROM admissions JOIN tickets ON tickets.id = ticket_id WHERE tickets.hold_id = s.holdId AND entry_scope IS NOT NULL) AS entries,
       (SELECT GROUP_CONCAT(issue ORDER BY provider_created_at SEPARATOR ' ') FROM payments
         WHERE payments.hold_id = s.holdId AND resolved_at IS NULL) AS openIssues
-    FROM (${summary} AND (b.status IN ('PAID', 'PAYMENT_EXCEPTION') OR (b.status = 'CANCELLED' AND b.paid_at IS NOT NULL))) AS s
+    FROM (${summary} ${agent ? ofAgent : ''} AND (b.status IN ('PAID', 'PAYMENT_EXCEPTION') OR (b.status = 'CANCELLED' AND b.paid_at IS NOT NULL))) AS s
     LEFT JOIN bookings ON bookings.hold_id = s.holdId LEFT JOIN payments AS p ON p.id = bookings.fulfilled_payment_id
     ORDER BY s.createdAt
-  `);
-  await inTransaction((connection) => recordAudit(connection, staffId, 'bookings_exported', { rows: rows.length }));
+  `, agent ? [agent] : []);
+  await inTransaction((connection) => recordAudit(connection, staffId, 'bookings_exported', { rows: rows.length, ...(agent ? { agent } : {}) }));
   const local = (value: string | null, timeZone: string) => value
     ? new Date(utc(value)).toLocaleString('sv-SE', { timeZone, dateStyle: 'short', timeStyle: 'short' }) : '';
   const header = ['Reference', 'Status', 'Booked at', 'Paid at', 'Name', 'Email', 'Mobile', 'Category', 'Ticket type', 'Match days',
-    'Tickets', 'Booking total (INR)', 'Sold through', 'Issued by', 'Payment ID', 'Payment method', 'Bank reference', 'Open payment problems', 'Blocked tickets', 'Entries', 'Test booking'];
+    'Tickets', 'Booking total (INR)', 'Sold through', 'Issued by', 'Payment ID', 'Payment method', 'Bank reference', 'Open payment problems', 'Blocked tickets', 'Entries', 'Test booking', 'Agent and coupons'];
   const lines = rows.map((row) => [row.reference, row.status, local(row.createdAt, row.timeZone), local(row.paidAt, row.timeZone), row.name, row.email,
     row.mobile, row.category, row.type, row.days, row.quantity, (Number(row.amountPaise) / 100).toFixed(2), row.channel, row.issuedBy, row.paymentId, row.method, row.bankReference, row.openIssues,
-    row.blocked, row.entries, row.test ? 'YES' : 'NO']);
+    row.blocked, row.entries, row.test ? 'YES' : 'NO', row.agent]);
   // The first character tells Excel the file is UTF-8, so Malayalam names open correctly.
   return '﻿' + [header, ...lines].map((line) => line.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }

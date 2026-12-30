@@ -1,7 +1,10 @@
+// People may type the whole ticket number. The code always ends with a letter, so what follows it is the serial number.
+export const withoutCode = (text: string) => text.replace(/[A-Z0-9]*[A-Z](?=\d)/gi, '');
+
 // Reads ticket numbers typed as "8041, 8045, 8050-8060". Returns them once each in order, or null when something is not a number.
 export function parseSerials(text: string, most = 2000): number[] | null {
   const found = new Set<number>();
-  for (const part of text.replace(/\s*[-–]\s*/g, '-').split(/[\s,]+/).filter(Boolean)) {
+  for (const part of withoutCode(text).replace(/\s*[-–]\s*/g, '-').split(/[\s,]+/).filter(Boolean)) {
     const [, from, to = from] = part.match(/^(\d{1,9})(?:-(\d{1,9}))?$/) ?? [];
     if (!from || Number(to) < Number(from) || Number(to) - Number(from) >= most) return null;
     for (let serial = Number(from); serial <= Number(to); serial++) found.add(serial);

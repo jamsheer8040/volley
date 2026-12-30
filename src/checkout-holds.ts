@@ -36,7 +36,8 @@ export async function createHold(request: HoldRequest, guest: GuestCheckout) {
 }
 
 // Runs inside withActiveTournamentLock, so nothing else can take places at the same time.
-export async function placeHold(connection: PoolConnection, tournament: ActiveTournament, request: HoldRequest, guest: GuestCheckout, channel: Channel) {
+// A paper coupon was sold already, so it keeps its own price and works while public sales are closed. It still needs a free seat.
+export async function placeHold(connection: PoolConnection, tournament: ActiveTournament, request: HoldRequest, guest: GuestCheckout, channel: Channel, couponPaise?: number) {
   const [[clock]] = await connection.query<(RowDataPacket & { currentUtc: string })[]>('SELECT UTC_TIMESTAMP(3) AS currentUtc');
   const now = asUtc(clock.currentUtc);
   const [[previous]] = await connection.execute<HoldRow[]>(`
@@ -70,6 +71,7 @@ export async function placeHold(connection: PoolConnection, tournament: ActiveTo
     return { status: 200, hold: holdSummary(previous, expiresAt, dates) };
   }
 
+  if (request.type === 'daily' && !tournament.dailyTickets) return { status: 409, error: 'Daily tickets are not on sale. Choose a season ticket.' };
   // Customers book at most ten at a time, so one person cannot hold a whole category. Staff sales have no limit.
   if (channel !== 'OFFICE' && request.quantity > orderTicketLimit) return { status: 409, error: `You can book up to ${orderTicketLimit} tickets at a time.` };
   if (channel === 'WHATSAPP') {
@@ -98,7 +100,7 @@ export async function placeHold(connection: PoolConnection, tournament: ActiveTo
     FROM match_day_inventory AS inventory WHERE inventory.match_day_id IN (?) AND inventory.category = ?
   `, [covered.map(({ id }) => id), request.category]);
   const inventory = covered.map(({ id }) => rows.filter(({ dayId }) => dayId === id));
-  const [season] = request.type === 'season'
+  const [season] = couponPaise ? [[{ category: request.category, pricePaise: couponPaise, salesOpen: true }]] : request.type === 'season'
     ? await connection.execute<(RowDataPacket & SeasonProduct)[]>(`
         SELECT category, price_paise AS pricePaise, sales_open AS salesOpen
         FROM season_products WHERE tournament_id = ? AND category = ?
@@ -108,7 +110,8 @@ export async function placeHold(connection: PoolConnection, tournament: ActiveTo
     ? dailyAvailability(inventory[0])[request.category]
     : seasonAvailability(season, inventory)[request.category];
   if (offer.status !== 'Available' || offer.pricePaise === null) {
-    return { status: 409, error: offer.status === 'Sold Out' ? 'This category is sold out.' : 'Sales are closed for this category.' };
+    return { status: 409, error: offer.status === 'Sold Out' ? 'This category is sold out.'
+      : couponPaise ? `Set the ${request.category} seats for every match day in Tournament setup first.` : 'Sales are closed for this category.' };
   }
   if (request.quantity > offer.remaining) {
     return { status: 409, error: 'Please reduce the ticket quantity.', remaining: offer.remaining };

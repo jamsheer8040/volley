@@ -1,9 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { CouponAgent } from '../../src/agents.ts';
 import type { BookingDetail, BookingFilter, BookingSummary } from '../../src/office.ts';
 import type { TicketSet } from '../../src/tickets.ts';
 import { whatsappLink } from '../../src/whatsapp.ts';
+import AgentOptions from './agent-options';
 import PaymentFields, { paymentFrom } from './payment-fields';
 import { formatDate, request, type PanelProps } from './request.ts';
 import TicketImages from './ticket-images';
@@ -13,7 +15,7 @@ const api = '/api/admin/bookings';
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 const statuses = { PAID: 'Paid', PENDING_PAYMENT: 'Waiting for payment', PAYMENT_EXCEPTION: 'No tickets issued', EXPIRED: 'Expired, not paid', CANCELLED: 'Cancelled' };
 const channels = { ONLINE: 'Website, online payment', WHATSAPP: 'WhatsApp order', OFFICE: 'Issued by staff' };
-const methods: Record<string, string> = { cash: 'Cash', upi: 'UPI', bank: 'Bank transfer' };
+const methods: Record<string, string> = { cash: 'Cash', upi: 'UPI', bank: 'Bank transfer', agent: 'Agent coupon' };
 const issues: Record<string, string> = {
   AMOUNT_MISMATCH: 'The amount paid does not match the booking. No tickets were issued for it.',
   SOLD_OUT: 'Paid after the reservation ended and the category had sold out. No tickets were issued.',
@@ -49,6 +51,8 @@ function ReasonForm({ label, button, busy, onSubmit }: { label: string; button: 
 export default function BookingsPanel({ busy, run, setNotice, admin, initial }: PanelProps & { admin: boolean; initial?: string }) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<BookingFilter>('all');
+  const [agents, setAgents] = useState<CouponAgent[]>([]);
+  const [agent, setAgent] = useState(0);
   const [found, setFound] = useState<Found>();
   const [booking, setBooking] = useState<BookingDetail>();
   const [link, setLink] = useState('');
@@ -56,9 +60,10 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
   const [pdf, setPdf] = useState<File>();
   const [pdfError, setPdfError] = useState('');
 
-  const find = async (next: BookingFilter) => {
-    setFound(await request<Found>(api, 'POST', { search, filter: next }));
+  const find = async (next: BookingFilter, nextAgent = agent) => {
+    setFound(await request<Found>(api, 'POST', { search, filter: next, agent: nextAgent || null }));
     setFilter(next);
+    setAgent(nextAgent);
   };
   const clearLink = () => { setLink(''); setPreview(undefined); setPdf(undefined); setPdfError(''); };
   // The customer's private link, ready to send. Issuing tickets fetches it straight away.
@@ -85,9 +90,9 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
     if (busy || started.current) return;
     started.current = true;
     void run(async () => {
-      if (!initial) return await find('all');
-      await getLink(initial);
-      setNotice('Tickets issued. Now send them to the customer.');
+      const loadAgents = async () => setAgents((await request<{ agents: CouponAgent[] }>('/api/admin/sales?agents')).agents);
+      await Promise.all([loadAgents(), initial ? getLink(initial) : find('all')]);
+      if (initial) setNotice('Tickets issued. Now send them to the customer.');
     });
   }, [busy]);
 
@@ -96,27 +101,31 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
       <section className="admin-card">
         <h2>{admin ? 'Bookings' : 'Orders and issued tickets'}</h2>
         <form className="admin-search" role="search" onSubmit={(event) => { event.preventDefault(); void run(() => find(filter)); }}>
-          <label>Ticket number, serial number, name, email or mobile
+          <label>Ticket number, its last 3 digits, name, email or mobile
             <input type="search" maxLength={254} value={search} onChange={(event) => setSearch(event.target.value)} /></label>
           <button type="submit" disabled={busy}>Search</button>
         </form>
-        <div className="admin-actions">
+        <div className="admin-actions booking-filters">
           <label>Show<select value={filter} disabled={busy} onChange={(event) => { const next = event.target.value as BookingFilter; void run(() => find(next)); }}>
             <option value="all">{admin ? 'All bookings' : 'All orders'}</option>
             <option value="orders">WhatsApp order drafts{found ? ` (${found.orders})` : ''}</option>
             {admin && <option value="problems">Payment problems to settle{found ? ` (${found.problems})` : ''}</option>}
           </select></label>
-          {admin && <a className="admin-link" href={api + '/export'} download>Download bookings (CSV)</a>}
+          {agents.length > 0 && <label>Agent<select value={agent} disabled={busy} onChange={(event) => { const next = Number(event.target.value); void run(() => find(filter, next)); }}>
+            <option value={0}>All agents and other bookings</option><AgentOptions agents={agents} />
+          </select></label>}
+          {admin && <a className="admin-link" href={api + '/export' + (agent ? '?agent=' + agent : '')} download>{agent ? 'Download this agent’s bookings (CSV)' : 'Download bookings (CSV)'}</a>}
         </div>
+        {found && agent > 0 && found.bookings.length > 0 && <p role="status"><strong>{agents.find(({ id }) => id === agent)?.name}</strong>: {found.bookings.length} {found.bookings.length === 1 ? 'booking' : 'bookings'} · tickets in them: {found.bookings.reduce((sum, row) => sum + row.quantity, 0)}</p>}
         {found && (found.bookings.length ? <ul className="booking-list">
           {found.bookings.map((row) => <li key={row.reference}>
             <button type="button" disabled={busy} onClick={() => void run(async () => { clearLink(); await open(row.reference); })}>
-              <span><strong>{row.name}</strong><small>{row.reference} · {row.mobile}{{ ONLINE: '', WHATSAPP: ' · WhatsApp', OFFICE: ' · Staff' }[row.channel]}</small></span>
+              <span><strong>{row.name}</strong><small>{row.reference} · {row.mobile}{{ ONLINE: '', WHATSAPP: ' · WhatsApp', OFFICE: row.agent ? '' : ' · Staff' }[row.channel]}{row.agent && <><br />Agent {row.agent}</>}</small></span>
               <span>{product(row)}<small>{money.format(row.amountPaise / 100)}{row.test ? ' · test' : ''}</small></span>
               <span className={`admin-badge ${row.problems ? 'is-bad' : ''}`}>{row.problems ? 'Payment problem' : isDraft(row) ? 'Draft, confirm payment' : statuses[row.status]}</span>
             </button>
           </li>)}
-        </ul> : <p>No bookings found.</p>)}
+        </ul> : <p>{agent && !search ? 'No QR tickets given for this agent yet.' : 'No bookings found.'}</p>)}
         {found?.more && <p>Showing the latest {found.bookings.length}. Search for a name or mobile number to narrow the list.</p>}
       </section>
     );
@@ -148,6 +157,7 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
         <div><dt>Total</dt><dd>{money.format(booking.amountPaise / 100)}</dd></div>
         <div><dt>Booked</dt><dd>{time(booking.createdAt)}</dd></div>
         <div><dt>Came through</dt><dd>{channels[booking.channel]}</dd></div>
+        {booking.agent && <div><dt>Agent and coupons</dt><dd>{booking.agent}</dd></div>}
       </dl>
 
       {waiting && <div className="admin-block">
@@ -163,7 +173,7 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
             setNotice('Tickets issued. Now send them to the customer.');
           });
         }}><fieldset disabled={busy}>
-          <PaymentFields totalPaise={booking.amountPaise} />
+          <PaymentFields totalPaise={booking.amountPaise} first="upi" />
           <button type="submit">Payment received, issue {booking.quantity} {booking.quantity === 1 ? 'ticket' : 'tickets'}</button>
         </fieldset></form>
         <div className="admin-links">
@@ -198,7 +208,7 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
         <ul className="admin-days">{booking.tickets.map((ticket) => {
           const number = ticketNumber(booking.reference, ticket.sequence), blocked = ticket.status === 'BLOCKED';
           return <li key={ticket.sequence}>
-            <div><strong>{number} · {ticket.serial}</strong>{ticket.entries.length
+            <div><strong>{number} · {ticket.label}</strong>{ticket.coupon && <span>Coupon <b>{ticket.coupon}</b></span>}{ticket.entries.length
               ? ticket.entries.map((entry) => <span key={entry.at}>Entered {time(entry.at)}{entry.counts ? ` for ${formatDate(entry.date)}` : ''}, by {entry.staff}{!entry.counts && '. The match day changed, so this ticket can enter again.'}</span>)
               : <span>Not used yet</span>}</div>
             <div><span className={`admin-badge ${blocked ? 'is-bad' : ''}`}>{blocked ? 'Blocked' : 'Valid'}</span>
@@ -207,7 +217,7 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
           </li>;
         })}</ul>
         {admin && booking.status === 'PAID' && booking.channel !== 'ONLINE' && <>
-          <p>Cancel the booking if it was issued by mistake. All its tickets stop working and the places go back on sale. Return any money yourself.</p>
+          <p>Cancel the booking if it was issued by mistake. All its tickets stop working and the places go back on sale. Return any money yourself. An agent's coupons become unsold again.</p>
           <ReasonForm busy={busy} button="Cancel this booking" label="Reason, and whether the money was returned"
             onSubmit={(reason) => act({ action: 'cancel', reason }, 'Booking cancelled. Its places are back on sale.')} />
         </>}
@@ -216,8 +226,8 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
       <div className="admin-block">
         <h3>Payments</h3>
         {booking.payments.length ? <ul className="admin-days">{booking.payments.map((payment) => <li key={payment.id}>
-          <div><strong>{payment.currency === 'INR' ? money.format(payment.amountPaise / 100) : `${payment.amountPaise / 100} ${payment.currency}`} · {payment.recordedBy ? 'received' : payment.status}</strong>
-            {payment.recordedBy ? <span>{methods[payment.method ?? '']}{payment.bankReference ? ` · ${payment.bankReference}` : ''} · {time(payment.at)} · confirmed by {payment.recordedBy}</span>
+          <div><strong>{payment.currency === 'INR' ? money.format(payment.amountPaise / 100) : `${payment.amountPaise / 100} ${payment.currency}`} · {payment.method === 'agent' ? 'to collect from the agent' : payment.recordedBy ? 'received' : payment.status}</strong>
+            {payment.recordedBy ? <span>{methods[payment.method ?? '']}{payment.bankReference ? ` · ${payment.bankReference}` : ''} · {time(payment.at)} · {payment.method === 'agent' ? 'issued' : 'confirmed'} by {payment.recordedBy}</span>
               : <span>{payment.id} · {payment.method ?? 'method unknown'} · {time(payment.at)}</span>}
             {payment.issue && <span className={payment.resolvedAt ? '' : 'bad-text'}>{issues[payment.issue]}</span>}
             {payment.resolvedAt && <span>Settled {time(payment.resolvedAt)} by {payment.resolvedBy}: {payment.note}</span>}</div>
@@ -230,7 +240,7 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
       {booking.history.length > 0 && <div className="admin-block">
         <h3>Office history</h3>
         <ul className="admin-days">{booking.history.map((entry, index) => <li key={index}>
-          <div><strong>{actions[entry.action] ?? entry.action}{entry.ticket ? ` ${ticketNumber(booking.reference, entry.ticket)}` : ''}</strong>
+          <div><strong>{entry.action === 'tickets_issued' && entry.reason ? 'Issued tickets for an agent' : actions[entry.action] ?? entry.action}{entry.ticket ? ` ${ticketNumber(booking.reference, entry.ticket)}` : ''}</strong>
             <span>{time(entry.at)} · {entry.staff}{entry.reason ? ` · ${entry.reason}` : ''}</span></div>
         </li>)}</ul>
       </div>}

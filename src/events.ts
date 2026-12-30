@@ -61,15 +61,15 @@ export const startTestEvent = (staffId?: number) => switching(async (connection,
   const [[last]] = await connection.query<(RowDataPacket & { start: number })[]>("SELECT serial_start AS start FROM tournaments WHERE kind = 'TEST' ORDER BY id DESC LIMIT 1");
   const serial = testSerials[(testSerials.indexOf(last?.start) + 1) % testSerials.length];
   const [{ insertId }] = await connection.execute<ResultSetHeader>(`
-    INSERT INTO tournaments (name, venue, time_zone, start_date, end_date, order_mode, whatsapp_number, upi_id, upi_name, serial_start, next_serial, kind, active)
-    SELECT 'TEST EVENT', venue, time_zone, ?, ?, order_mode, whatsapp_number, upi_id, upi_name, ?, ?, 'TEST', FALSE FROM tournaments WHERE id = ?
+    INSERT INTO tournaments (name, venue, time_zone, start_date, end_date, order_mode, whatsapp_number, upi_id, upi_name, serial_start, next_serial, daily_tickets, direct_sales, kind, active)
+    SELECT 'TEST EVENT', venue, time_zone, ?, ?, order_mode, whatsapp_number, upi_id, upi_name, ?, ?, daily_tickets, direct_sales, 'TEST', FALSE FROM tournaments WHERE id = ?
   `, [today, tomorrow, serial, serial, real.id]);
   for (const date of [today, tomorrow]) {
     // No gate times, so testing works at any hour.
     const [day] = await connection.execute<ResultSetHeader>("INSERT INTO match_days (tournament_id, local_date, status) VALUES (?, ?, 'PUBLISHED')", [insertId, date]);
     await connection.execute(`
       INSERT INTO match_day_inventory (match_day_id, category, capacity, printed_reserved, daily_price_paise, daily_sales_open)
-      SELECT ?, category, 50, 0, daily_price_paise, TRUE FROM match_day_inventory
+      SELECT ?, category, 50, 0, daily_price_paise, daily_price_paise IS NOT NULL FROM match_day_inventory
       WHERE match_day_id = (SELECT id FROM match_days WHERE tournament_id = ? AND status <> 'CANCELLED' ORDER BY local_date LIMIT 1)
     `, [day.insertId, real.id]);
   }

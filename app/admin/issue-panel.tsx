@@ -1,22 +1,33 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { CouponAgent } from '../../src/agents.ts';
 import type { Catalog } from '../../src/catalog.ts';
 import { ticketCategories, type Category } from '../../src/inventory.ts';
+import CouponForm from './coupon-form';
 import PaymentFields, { paymentFrom } from './payment-fields';
 import { formatDate, request, type PanelProps } from './request.ts';
 
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 
+// Shown in place of the ticket type list when only season tickets can be issued.
+const SeasonOnly = () => <div className="season-only">Ticket type<strong>✓ Season ticket</strong></div>;
+
 export default function IssuePanel({ busy, run, onIssued }: Omit<PanelProps, 'setNotice'> & { onIssued: (reference: string) => void }) {
   const [catalog, setCatalog] = useState<Catalog | null>();
-  const [type, setType] = useState<'daily' | 'season'>('daily');
+  const [office, setOffice] = useState<{ agents: CouponAgent[]; directSales: boolean }>();
+  const [chosenSeller, setSeller] = useState<'us' | 'agent'>('agent');
+  const [chosenType, setType] = useState<'daily' | 'season'>('daily');
   const [date, setDate] = useState('');
   const [category, setCategory] = useState<Category>('Gallery');
   const [quantity, setQuantity] = useState(1);
   const attempt = useRef<{ id: string; sale: string } | null>(null);
 
-  const load = async () => setCatalog((await request<{ catalog: Catalog | null }>('/api/catalog')).catalog);
+  const load = async () => {
+    const [found, sellers] = await Promise.all([request<{ catalog: Catalog | null }>('/api/catalog'), request<{ agents: CouponAgent[]; directSales: boolean }>('/api/admin/sales?agents')]);
+    setCatalog(found.catalog);
+    setOffice(sellers);
+  };
   const started = useRef(false);
   useEffect(() => {
     if (busy || started.current) return;
@@ -25,6 +36,8 @@ export default function IssuePanel({ busy, run, onIssued }: Omit<PanelProps, 'se
   }, [busy]);
 
   const days = catalog?.days ?? [];
+  const seller = office?.directSales ? chosenSeller : 'agent';
+  const daily = catalog?.dailyTickets ?? false, type = daily ? chosenType : 'season';
   const day = days.find((item) => item.date === date) ?? days[0];
   const offer = (type === 'daily' ? day?.availability : catalog?.season)?.[category];
   const open = offer?.status === 'Available' && offer.pricePaise !== null;
@@ -58,17 +71,22 @@ export default function IssuePanel({ busy, run, onIssued }: Omit<PanelProps, 'se
   return (
     <section className="admin-card">
       <h2>Issue tickets</h2>
-      <p>Use this when a customer asks you for tickets and pays by cash, UPI or bank transfer. For an order from the website, open its draft in Bookings instead. Your account is saved with every ticket you issue.</p>
+      <p>{seller === 'agent' ? 'Gives a QR ticket to a person who already bought a printed coupon. The QR ticket is their confirmation and their entry at the gate.' : 'For an order from the website, open its draft in Bookings instead.'} Your account is saved with every ticket you issue.</p>
+      {office?.directSales && <div className="print-modes" role="radiogroup" aria-label="Who sold the ticket">
+        <label><input type="radio" name="seller" checked={seller === 'agent'} disabled={busy} onChange={() => setSeller('agent')} /><span>Sold by an agent<small>Choose the agent and the coupon number</small></span></label>
+        <label><input type="radio" name="seller" checked={seller === 'us'} disabled={busy} onChange={() => setSeller('us')} /><span>Sold by us<small>No coupon, the customer pays us directly</small></span></label>
+      </div>}
       {catalog && !days.length && <p>No match days are on sale.</p>}
-      {days.length > 0 && <form className="admin-form" onSubmit={issue}><fieldset disabled={busy}>
+      {catalog && office && days.length > 0 && seller === 'agent' && <CouponForm busy={busy} run={run} catalog={catalog} agents={office.agents} reload={load} onOpen={onIssued} />}
+      {days.length > 0 && seller === 'us' && <form className="admin-form" onSubmit={issue}><fieldset disabled={busy}>
         <div className="admin-cols">
           <label>Customer name<input name="name" maxLength={120} required autoComplete="off" /></label>
           <label>Mobile number (WhatsApp)<input name="mobile" type="tel" maxLength={30} required autoComplete="off" /></label>
           <label>Email (optional)<input name="email" type="email" maxLength={254} autoComplete="off" /></label>
         </div>
         <div className="admin-cols">
-          <label>Ticket type<select value={type} onChange={(event) => setType(event.target.value as typeof type)}>
-            <option value="daily">Daily ticket</option><option value="season">Season pass</option></select></label>
+          {daily ? <label>Ticket type<select value={type} onChange={(event) => setType(event.target.value as typeof type)}>
+            <option value="daily">Daily ticket</option><option value="season">Season ticket</option></select></label> : <SeasonOnly />}
           {type === 'daily' && <label>Match day<select value={day.date} onChange={(event) => setDate(event.target.value)}>
             {days.map((item) => <option key={item.date} value={item.date}>{formatDate(item.date)}</option>)}</select></label>}
           <label>Category<select value={category} onChange={(event) => setCategory(event.target.value as Category)}>

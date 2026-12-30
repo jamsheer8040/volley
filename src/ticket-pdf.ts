@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import fontkit from '@pdf-lib/fontkit';
 import { PDFDocument, PDFString, concatTransformationMatrix, degrees, popGraphicsState, pushGraphicsState, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import QRCode from 'qrcode';
+import { printLayouts, type PerPage } from './print-layouts.ts';
 import { mapLink, qrArea, ticketSize, ticketTexts, venueAreas, type TicketFont } from './ticket-design.ts';
 import type { TicketSet } from './tickets.ts';
 
@@ -85,17 +86,17 @@ export async function ticketPdf(set: TicketSet) {
   return await pdf.save();
 }
 
-export type PerPage = 1 | 2 | 4;
 export type PrintTicket = { set: TicketSet; index: number };
 // Home printers leave the outer few millimetres of the paper empty, so the tickets stay inside a margin.
-const a4 = { short: 595.28, long: 841.89 }, margin = 16, gap = 16;
+const a4 = { short: 595.28, long: 841.89 }, margin = 16;
 
-// A4 pages for the office printer: one ticket, two side by side, or two rows of two, with lines to cut along.
+// A4 pages for the office printer: one, two, four or eight tickets, with lines to cut along.
 export async function ticketSheets(tickets: PrintTicket[], perPage: PerPage) {
   const { pdf, draw, setTitle } = await ticketDocument();
   setTitle(tickets[0].set.booking.tournament, 'to print');
-  const columns = perPage === 1 ? 1 : 2, rows = perPage === 4 ? 2 : 1;
-  const [pageWidth, pageHeight] = perPage === 2 ? [a4.long, a4.short] : [a4.short, a4.long];
+  // Eight tickets are small already, so less paper is left empty between them.
+  const { columns, rows, wide } = printLayouts[perPage], gap = perPage === 8 ? 8 : 16;
+  const [pageWidth, pageHeight] = wide ? [a4.long, a4.short] : [a4.short, a4.long];
   const scale = Math.min((pageWidth - 2 * margin - (columns - 1) * gap) / columns / width, (pageHeight - 2 * margin - (rows - 1) * gap) / rows / height);
   const left = (pageWidth - columns * width * scale - (columns - 1) * gap) / 2, bottom = (pageHeight - rows * height * scale - (rows - 1) * gap) / 2;
   const cut = { thickness: 0.5, color: rgb(0.6, 0.6, 0.6), dashArray: [4, 4] };
@@ -109,7 +110,10 @@ export async function ticketSheets(tickets: PrintTicket[], perPage: PerPage) {
       draw(page, set, index);
       page.pushOperators(popGraphicsState());
     }
-    if (columns === 2) page.drawLine({ start: { x: pageWidth / 2, y: 0 }, end: { x: pageWidth / 2, y: pageHeight }, ...cut });
+    for (let column = 1; column < columns; column++) {
+      const x = left + column * (width * scale + gap) - gap / 2;
+      page.drawLine({ start: { x, y: 0 }, end: { x, y: pageHeight }, ...cut });
+    }
     if (rows === 2) page.drawLine({ start: { x: 0, y: pageHeight / 2 }, end: { x: pageWidth, y: pageHeight / 2 }, ...cut });
   }
   return await pdf.save({ objectsPerTick: 10 });

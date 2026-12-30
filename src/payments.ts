@@ -127,20 +127,25 @@ export async function lateIssue(connection: PoolConnection, holdId: string, book
   return days.every(({ free }) => Number(free) >= booking.quantity) ? null : 'SOLD_OUT';
 }
 
+// The event has no numbers left to give. The admin decides whether to add more.
+export class NumbersUsed extends Error {}
+
 // Runs while the event is locked, so two sales never get the same serial number.
 export async function issueTicket(connection: PoolConnection, tournamentId: number, holdId: string, sequence: number) {
   const [{ insertId: serial }] = await connection.execute<ResultSetHeader>(
     'UPDATE tournaments SET next_serial = LAST_INSERT_ID(next_serial) + 1 WHERE id = ?', [tournamentId],
   );
+  const [[event]] = await connection.execute<(RowDataPacket & { code: string; last: number | null })[]>('SELECT serial_code AS code, serial_last AS last FROM tournaments WHERE id = ?', [tournamentId]);
+  if (event.last && serial > event.last) throw new NumbersUsed(`All ticket numbers up to ${event.last} are used. An admin can raise the last number in Tournament setup.`);
   const id = randomUUID();
   for (let attempt = 0; attempt < 10; attempt++) {
     const code = codeHash(ticketCode(id, attempt));
     const [[taken]] = await connection.execute<RowDataPacket[]>('SELECT 1 FROM tickets WHERE code_hash = ?', [code]);
     if (taken) continue;
     await connection.execute(`
-      INSERT INTO tickets (id, tournament_id, serial, hold_id, sequence, qr_hash, code_attempt, code_hash, issued_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))
-    `, [id, tournamentId, serial, holdId, sequence, qrHash(ticketQrToken(id)), attempt, code]);
+      INSERT INTO tickets (id, tournament_id, serial_code, serial, hold_id, sequence, qr_hash, code_attempt, code_hash, issued_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))
+    `, [id, tournamentId, event.code, serial, holdId, sequence, qrHash(ticketQrToken(id)), attempt, code]);
     return;
   }
   throw new Error('Could not create a unique ticket code.');
