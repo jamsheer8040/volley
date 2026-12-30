@@ -186,6 +186,9 @@ made-up number, because everyone with a ticket knows the code. When scanning wor
 again, enter the ticked numbers under **Save entries from paper**, or those tickets still scan as unused. The lists hold
 customer details, so destroy them after the event.
 
+**Bookings > Ticket list** has one line per ticket: number, buyer, mobile, coupon, secret code and agent. It can be searched, downloaded for
+Excel and printed as a master list with a box for each match day. It has full mobile numbers, so only admins can open it.
+
 **Print tickets** in the admin makes an A4 PDF with 1, 2, 4 or 8 tickets on a page, always in number order, with lines to cut
 along. **Auto** prints a match day, a category or a range of numbers. **Manual** prints only the numbers staff tick or type. One file holds up to 400 tickets.
 

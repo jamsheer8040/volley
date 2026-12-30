@@ -21,6 +21,8 @@ import { ticketTexts } from '../src/ticket-design.ts';
 import { ticketPdf } from '../src/ticket-pdf.ts';
 import { readTickets } from '../src/tickets.ts';
 import { listPrintable, printTickets, type PrintChoice } from '../src/ticket-print.ts';
+import { ticketList } from '../src/ticket-list.ts';
+import { GET as ticketListRoute } from '../app/api/admin/ticket-list/route.ts';
 import { readTicketNumbers } from '../src/ticket-numbers.ts';
 import { GET as numbersRoute, PUT as numbersChange } from '../app/api/admin/ticket-numbers/route.ts';
 import { GET as printRoute } from '../app/api/admin/print/route.ts';
@@ -1405,9 +1407,19 @@ test('QR tickets can be found and printed for one agent, matched with the coupon
     const lines = async (query: string) => (await (await file(query)).text()).trim().split('\r\n').length - 1;
     assert.deepEqual([(await file('agent=x')).status, await lines('agent=' + seller.id), await lines('')], [400, 1, 3]);
 
+    // The ticket list has one line per ticket with its buyer, coupon and agent, also when the ticket is blocked. Only admins can open it.
+    await setTicketBlocked(1, ofSeller, 2, true, 'Lost ticket');
+    const listed = (await ticketList(seller.id)).map(({ serial, name, mobile, coupon, label, agent, blocked, days, entered }) => [serial, name, mobile, coupon, label, agent, blocked, days, entered]);
+    assert.deepEqual(listed, [[8042, 'Test Guest', '+910000000000', coupons[0], '8042', 'Seller', false, dates, []], [8043, 'Test Guest', '+910000000000', coupons[1], '8043', 'Seller', true, dates, [dates[0]]]]);
+    const listFile = async (query: string, staff = 1) => ticketListRoute(new Request('http://localhost:3000/api?' + query, { headers: { cookie: 'courtside_staff=' + await createSession(staff) } }));
+    const csv = (await (await listFile('csv&agent=' + seller.id)).text()).replace('\ufeff', '').trim().split('\r\n');
+    assert.deepEqual([csv.length, csv[2]], [3, '"8043","Test Guest","0000000000","97 (₹1,000)","8043","Seller","Gallery","Blocked"']);
+    assert.deepEqual([(await listFile('')).status, (await listFile('agent=x')).status, (await listFile('', 2)).status, (await (await listFile('')).json()).tickets.length], [200, 400, 403, 4]);
+    await setTicketBlocked(1, ofSeller, 2, false, 'Found again');
+
     // A cancelled ticket leaves the print list, and its coupon can get a new one.
     assert.equal((await cancelSale(1, ofOther, 'Wrong buyer')).status, 200);
-    assert.deepEqual([await list(other.id), (await readAgents()).books[1].bookings], [[], {}]);
+    assert.deepEqual([await list(other.id), await ticketList(other.id), (await readAgents()).books[1].bookings], [[], [], {}]);
   } finally { await database().query("DELETE FROM match_day_inventory WHERE category <> 'VIP'"); }
 });
 

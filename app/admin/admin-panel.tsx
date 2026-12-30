@@ -14,6 +14,7 @@ import PaymentSettingsPanel from './payment-settings-panel';
 import { formatDate, request, RequestError } from './request.ts';
 import PrintPanel from './print-panel';
 import StaffPanel from './staff-panel';
+import TicketListPanel from './ticket-list-panel';
 
 type Tournament = { id: number; name: string; venue: string; time_zone: string; start_date: string; end_date: string };
 
@@ -88,6 +89,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
   const [tab, setTab] = useState<Tab>('bookings');
   const [choice, setChoice] = useState<'live' | 'real'>('live');
   const [opened, setOpened] = useState<string>();
+  const [listing, setListing] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -143,10 +145,14 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
   const usableDays = data?.days.filter((day) => day.status !== 'CANCELLED') ?? [];
   const activeDay = usableDays.find((day) => day.date === date) ?? usableDays[0];
 
-  const show = (key: Tab, reference?: string) => { setTab(key); setOpened(reference); setError(''); setNotice(''); };
+  const show = (key: Tab, reference?: string) => { setTab(key); setOpened(reference); setListing(false); setError(''); setNotice(''); };
   const sections: Tab[] = role === 'ISSUER' ? ['bookings', 'issue'] : isAdmin(role) && data?.tournament ? Object.keys(tabs) as Tab[] : [];
   const sales = <>
-    {tab === 'bookings' && <BookingsPanel busy={busy} run={run} setNotice={setNotice} admin={isAdmin(role)} initial={opened} />}
+    {tab === 'bookings' && isAdmin(role) && <div className="admin-events no-print" role="group" aria-label="What to show">
+      {[false, true].map((tickets) => <button key={String(tickets)} type="button" aria-pressed={listing === tickets} disabled={busy} onClick={() => { show('bookings'); setListing(tickets); }}>{tickets ? 'Ticket list' : 'Bookings'}</button>)}
+    </div>}
+    {tab === 'bookings' && (listing ? <TicketListPanel busy={busy} run={run} setNotice={setNotice} onOpen={(reference) => show('bookings', reference)} />
+      : <BookingsPanel busy={busy} run={run} setNotice={setNotice} admin={isAdmin(role)} initial={opened} />)}
     {tab === 'issue' && <IssuePanel busy={busy} run={run} onIssued={(reference) => show('bookings', reference)} />}
   </>;
 
