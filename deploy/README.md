@@ -71,8 +71,9 @@ characters twice. The password is not shown while you type.
 grep APP_SECRET /srv/finser/app/.env.local
 ```
 
-Copy that value into your password manager. Every booking link and ticket QR code depends
-on it. If the server is lost and the key with it, every ticket already sold stops working.
+Copy that value into your password manager. Booking links and QR codes are made from it. If the
+server is lost and the key with it, printed tickets still scan from a database copy, but links
+already sent show QR codes the gate refuses, and tickets cannot be printed again.
 Never send it to anyone.
 
 ## 7. Set up the event in the admin page
@@ -116,6 +117,9 @@ To try things without touching the real event, use **Start test event**, then di
 | List database copies | `ls -lh /var/backups/finser` |
 | Copy the latest database copy to your PC (run in PowerShell on the PC) | `scp root@139.59.10.20:/var/backups/finser/<file name> .` |
 
+A super admin can also download a copy without the terminal: **Tournament setup → Backup → Download backup** in `/admin`.
+It is the same kind of file as the ones in `/var/backups/finser`. It does not hold `APP_SECRET`, so keep that key safe as well (step 6).
+
 ## Restoring a database copy
 
 Only when something has gone badly wrong. It replaces everything with the copy.
@@ -125,3 +129,7 @@ systemctl stop finser
 gunzip -c /var/backups/finser/<file name> | mysql courtside
 systemctl start finser
 ```
+
+To restore a file you downloaded from the admin page, first copy it to the server from PowerShell on the PC with
+`scp <file name> root@<server address>:/var/backups/finser/`. On a new server, `APP_SECRET` in `/srv/finser/app/.env.local` must be
+the old key before the site starts, or links and new prints will not work (step 6).

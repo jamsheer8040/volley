@@ -5,6 +5,7 @@ import type { EventInfo } from '../../src/events.ts';
 import type { TicketNumbers } from '../../src/ticket-numbers.ts';
 import { ticketCategories, type Category } from '../../src/inventory.ts';
 import AgentsPanel from './agents-panel';
+import BackupPanel from './backup-panel';
 import BookingsPanel from './bookings-panel';
 import DayChanges, { type MatchDay } from './day-changes';
 import EventPanel from './event-panel';
@@ -234,6 +235,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
           {tab === 'setup' && <>
           {data.live && <EventPanel live={data.live} real={data.real} superAdmin={role === 'SUPER_ADMIN'} busy={busy} run={run} setNotice={setNotice}
             onChanged={async () => { setChoice('live'); setDate(''); setData(await loadAdmin()); }} />}
+          {role === 'SUPER_ADMIN' && <BackupPanel busy={busy} run={run} setNotice={setNotice} />}
           <Panel title={data.tournament.name}>
             <p>{data.tournament.venue} · {formatDate(data.tournament.start_date)} – {formatDate(data.tournament.end_date)} · {data.tournament.time_zone}</p>
           </Panel>

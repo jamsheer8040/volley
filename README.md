@@ -91,7 +91,7 @@ match. It records these cases in `payments.issue` for the office:
 
 Run `npm run payments:reconcile` every few minutes in production. It finds
 payments whose webhook never arrived. `APP_SECRET` also creates ticket QR and
-manual codes, so changing it invalidates every issued ticket.
+manual codes, so changing it breaks every booking link and reprint. Printed QR codes still scan.
 
 ## WhatsApp orders and manual tickets
 
@@ -117,6 +117,10 @@ release unpaid orders. Only an admin can cancel issued tickets. Cancelling stops
 the places back on sale, and is refused once a ticket was used. Money is returned outside the app.
 
 Each payment stores who confirmed it. **Staff accounts** shows totals per person, and the CSV lists who issued each booking.
+
+**Tournament setup → Backup** lets a super admin download the whole database as one `.sql.gz` file. It needs `mysqldump`, which
+the server has. Set `MYSQLDUMP` to its full path on a computer where it is not on the `PATH`. Each download is in the audit log.
+The file does not hold `APP_SECRET`. `deploy/README.md` has the steps to restore it.
 
 ## Testing without Razorpay
 

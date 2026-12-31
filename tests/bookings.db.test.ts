@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import { after, before, beforeEach, mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { POST as webhook } from '../app/api/payments/razorpay/webhook/route.ts';
@@ -26,6 +27,7 @@ import { GET as ticketListRoute } from '../app/api/admin/ticket-list/route.ts';
 import { readTicketNumbers } from '../src/ticket-numbers.ts';
 import { GET as numbersRoute, PUT as numbersChange } from '../app/api/admin/ticket-numbers/route.ts';
 import { GET as printRoute } from '../app/api/admin/print/route.ts';
+import { POST as backupRoute } from '../app/api/admin/backup/route.ts';
 import { PDFDocument } from 'pdf-lib';
 import { codeHash, qrHash, ticketCode, ticketQrToken } from '../src/ticket-keys.ts';
 import { changeAgents, couponAgents, readAgents } from '../src/agents.ts';
@@ -848,6 +850,48 @@ test('only the super admin manages admins, and nobody changes the super admin', 
     assert.equal((await staffRoute(session)).status, 401);
     assert.equal((await createStaff(second.id, 'gate10@example.test', 'SCANNER')).status, 403);
   } finally { await database().query("UPDATE staff SET role = 'ADMIN' WHERE id = 1"); }
+});
+
+test('only the super admin can download a backup, and a failed copy is never handed out', { skip }, async (t) => {
+  const { token } = await paidTicket(daily(), guest({ name: 'Backup Buyer മലയാളം' }));
+  const issuer = await issuerAccount();
+  const signedOut = new Request('http://localhost:3000/api', { method: 'POST', headers: { origin: 'http://localhost:3000' } });
+  assert.equal((await backupRoute(signedOut)).status, 401);
+  for (const id of [1, 2, issuer]) assert.equal((await backupRoute(await asStaff(id, {}))).status, 403);
+  await database().query("UPDATE staff SET role = 'SUPER_ADMIN' WHERE id = 1");
+  const program = process.env.MYSQLDUMP;
+  const downloads = async () => (await database().query<any[]>("SELECT * FROM audit_log WHERE action = 'backup_downloaded'"))[0].length;
+  try {
+    assert.equal((await backupRoute(await asStaff(1, {}, 'https://evil.example'))).status, 403);
+    const log = mock.method(console, 'error', () => {});
+    // Node itself runs, but it does not write a database copy.
+    for (const broken of ['no-such-program', process.execPath]) {
+      process.env.MYSQLDUMP = broken;
+      const refused = await backupRoute(await asStaff(1, {}));
+      assert.equal(refused.status, 500);
+      assert.match((await refused.json()).error, /could not be made/);
+    }
+    assert.ok(log.mock.calls.every(({ arguments: [, text] }) => !String(text).includes(decodeURIComponent(new URL(url!).password))));
+    log.mock.restore();
+    assert.equal(await downloads(), 0);
+    if (program) process.env.MYSQLDUMP = program; else delete process.env.MYSQLDUMP;
+    try { execFileSync(program || 'mysqldump', ['--version']); } catch { t.diagnostic('mysqldump was not found, so the file itself was not checked.'); return; }
+
+    const response = await backupRoute(await asStaff(1, {}));
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('Content-Disposition')!, /^attachment; filename="finser-backup-\d{4}-\d\d-\d\d-\d{4}\.sql\.gz"$/);
+    assert.match(response.headers.get('Cache-Control')!, /no-store/);
+    const copy = gunzipSync(Buffer.from(await response.arrayBuffer())).toString('utf8');
+    const [tables] = await database().query<any[]>('SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE()');
+    for (const { name } of tables) assert.ok(copy.includes('CREATE TABLE `' + name + '`'), name);
+    assert.ok(copy.includes('Backup Buyer മലയാളം'));
+    // The private links and QR codes are made from APP_SECRET, so neither may be in the file.
+    assert.ok(!copy.includes(token) && !copy.includes(process.env.APP_SECRET!));
+    assert.equal(await downloads(), 1);
+  } finally {
+    if (program) process.env.MYSQLDUMP = program; else delete process.env.MYSQLDUMP;
+    await database().query("UPDATE staff SET role = 'ADMIN' WHERE id = 1");
+  }
 });
 
 // Puts the two match days back, because later tests rely on them.
