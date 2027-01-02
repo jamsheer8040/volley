@@ -6,6 +6,7 @@ import { activeDays, bookedDays, type BookingStatus } from './bookings.ts';
 import type { Channel } from './checkout-holds.ts';
 import { database, inTransaction } from './db.ts';
 import type { Category } from './inventory.ts';
+import { passNames, type Pass } from './pass-names.ts';
 import { reconcileOrder } from './payments.ts';
 import { razorpayReady } from './razorpay.ts';
 import { readTickets, type TicketSet } from './tickets.ts';
@@ -13,7 +14,7 @@ import { readTickets, type TicketSet } from './tickets.ts';
 export type BookingSummary = {
   reference: string; status: BookingStatus; name: string; email: string; mobile: string; category: Category;
   type: 'daily' | 'season'; quantity: number; amountPaise: number; createdAt: string; problems: number; test: boolean; channel: Channel;
-  agent: string | null;
+  agent: string | null; pass: Pass | null;
 };
 export type BookingDetail = BookingSummary & {
   paidAt: string | null; expiresAt: string; dates: string[]; timeZone: string; canCheck: boolean;
@@ -35,7 +36,7 @@ const summary = `
   SELECT b.hold_id AS holdId, b.gateway_order_id AS orderId, b.reference, b.amount_paise AS amountPaise,
     b.created_at AS createdAt, b.paid_at AS paidAt, b.channel, ch.expires_at AS expiresAt,
     IF(b.status = 'PENDING_PAYMENT' AND ch.expires_at <= UTC_TIMESTAMP(3), 'EXPIRED', b.status) AS status,
-    cg.name, cg.email, cg.mobile, ch.category, ch.ticket_type AS type, ch.quantity, t.time_zone AS timeZone,
+    cg.name, cg.email, cg.mobile, ch.category, ch.ticket_type AS type, ch.pass, ch.quantity, t.time_zone AS timeZone,
     (SELECT COUNT(*) FROM payments AS p WHERE p.hold_id = b.hold_id AND p.issue IS NOT NULL AND p.resolved_at IS NULL) AS problems,
     EXISTS (SELECT 1 FROM payments AS p WHERE p.id = b.fulfilled_payment_id AND p.method = 'test') AS test,
     (SELECT CONCAT(MIN(a.name), ': coupon ', GROUP_CONCAT(sc.coupon ORDER BY sc.coupon SEPARATOR ', ')) FROM agent_sold_coupons AS sc
@@ -48,7 +49,7 @@ type SummaryRow = RowDataPacket & Omit<BookingDetail, 'test'> & { holdId: string
 const toSummary = (row: SummaryRow): BookingSummary => ({
   reference: row.reference, status: row.status, name: row.name, email: row.email, mobile: row.mobile, category: row.category,
   type: row.type, quantity: row.quantity, amountPaise: Number(row.amountPaise), createdAt: utc(row.createdAt),
-  problems: Number(row.problems), test: Boolean(row.test), channel: row.channel, agent: row.agent,
+  problems: Number(row.problems), test: Boolean(row.test), channel: row.channel, agent: row.agent, pass: row.pass,
 });
 
 // Ticket issuers only see WhatsApp orders and tickets sold by staff, not online customers.
@@ -226,7 +227,7 @@ export async function exportBookings(staffId: number, agent: number | null = nul
   const header = ['Reference', 'Status', 'Booked at', 'Paid at', 'Name', 'Email', 'Mobile', 'Category', 'Ticket type', 'Match days',
     'Tickets', 'Booking total (INR)', 'Sold through', 'Issued by', 'Payment ID', 'Payment method', 'Bank reference', 'Open payment problems', 'Blocked tickets', 'Entries', 'Test booking', 'Agent and coupons'];
   const lines = rows.map((row) => [row.reference, row.status, local(row.createdAt, row.timeZone), local(row.paidAt, row.timeZone), row.name, row.email,
-    row.mobile, row.category, row.type, row.days, row.quantity, (Number(row.amountPaise) / 100).toFixed(2), row.channel, row.issuedBy, row.paymentId, row.method, row.bankReference, row.openIssues,
+    row.mobile, row.category, row.pass ? passNames[row.pass] : row.type, row.days, row.quantity, (Number(row.amountPaise) / 100).toFixed(2), row.channel, row.issuedBy, row.paymentId, row.method, row.bankReference, row.openIssues,
     row.blocked, row.entries, row.test ? 'YES' : 'NO', row.agent]);
   // The first character tells Excel the file is UTF-8, so Malayalam names open correctly.
   return '﻿' + [header, ...lines].map((line) => line.map(csvCell).join(',')).join('\r\n') + '\r\n';

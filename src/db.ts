@@ -51,10 +51,11 @@ export async function withActiveTournamentLock<T>(
 }
 
 // Places taken online for one match day and category: paid bookings plus unexpired reservations.
+// Free passes have guest seats of their own (passes.ts), so they never take a place that can be sold.
 export const claimedQuantity = (dayId: string, category: string) => `(
   SELECT COALESCE(SUM(ch.quantity), 0)
   FROM checkout_hold_days AS hd JOIN checkout_holds AS ch ON ch.id = hd.hold_id
   LEFT JOIN bookings AS b ON b.hold_id = ch.id
-  WHERE hd.match_day_id = ${dayId} AND ch.category = ${category}
+  WHERE hd.match_day_id = ${dayId} AND ch.category = ${category} AND ch.pass IS NULL
     AND (ch.expires_at > UTC_TIMESTAMP(3) OR b.status = 'PAID')
 )`;

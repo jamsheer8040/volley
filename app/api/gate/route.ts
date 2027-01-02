@@ -23,7 +23,7 @@ export async function POST(request: Request) {
       typeof requestId !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(requestId)) {
     return fail(400, 'Scan the ticket again.');
   }
-  if (gate !== undefined && (!Array.isArray(gate) || !gate.length || !gate.every(isCategory))) return fail(400, 'Choose the gate again.');
-  // A gate fixed on the account always wins over the phone's choice.
+  // A gate fixed on the account always wins over the phone's choice. A new phone has no choice saved, so nothing it sends may stop the scan.
+  if (!staff.gate && gate !== undefined && (!Array.isArray(gate) || !gate.length || !gate.every(isCategory))) return fail(400, 'Choose the gate again.');
   return Response.json(await scanTicket({ staffId: staff.id, method, value, requestId, gate: staff.gate ?? gate }), { headers });
 }

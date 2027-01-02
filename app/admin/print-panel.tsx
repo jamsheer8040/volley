@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CouponAgent } from '../../src/agents.ts';
 import type { GateDays } from '../../src/gate-list.ts';
+import { passNames } from '../../src/pass-names.ts';
 import { ticketCategories } from '../../src/inventory.ts';
 import { printLayouts, type PerPage } from '../../src/print-layouts.ts';
 import { parseSerials, writeSerials } from '../../src/serials.ts';
@@ -112,9 +113,9 @@ export default function PrintPanel({ busy, run }: Pick<PanelProps, 'busy' | 'run
             <button type="button" disabled={unreadable} onClick={() => choose(matching.map(({ serial }) => serial), true)}>Tick all {matching.length}</button>
             <button type="button" onClick={() => setNumbers('')}>Clear all ticks</button>
           </div>
-          <ul className="print-pick">{matching.slice(0, shownRows).map(({ serial, label, name, mobile, category: kind, type, coupon, agent: seller }) => <li key={serial}><label>
+          <ul className="print-pick">{matching.slice(0, shownRows).map(({ serial, label, name, mobile, category: kind, type, pass, coupon, agent: seller }) => <li key={serial}><label>
             <input type="checkbox" disabled={unreadable} checked={chosen.has(serial)} onChange={(event) => choose([serial], event.target.checked)} />
-            <strong>{label}</strong><span>{name}<small>{coupon ? `Coupon ${coupon} · ${seller} · ` : ''}…{mobile} · {kind}, {type}</small></span>
+            <strong>{label}</strong><span>{name}<small>{coupon ? `Coupon ${coupon} · ${seller} · ` : ''}…{mobile} · {`${kind}, ${pass ? passNames[pass] : type}`}</small></span>
           </label></li>)}</ul>
           {matching.length > shownRows && <p>Showing the first {shownRows} of {matching.length}. Search to find the others.</p>}
         </> : <p>No tickets found.</p>)}

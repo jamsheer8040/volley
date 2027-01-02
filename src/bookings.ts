@@ -3,13 +3,14 @@ import { database } from './db.ts';
 import { tokenHash } from './booking-keys.ts';
 import type { Channel } from './checkout-holds.ts';
 import type { Category } from './inventory.ts';
+import type { Pass } from './pass-names.ts';
 import { changeNote } from './schedule.ts';
 
 export type BookingStatus = 'PENDING_PAYMENT' | 'PAID' | 'PAYMENT_EXCEPTION' | 'EXPIRED' | 'CANCELLED';
 
 export type Booking = {
   reference: string; status: BookingStatus; name: string; email: string; mobile: string; channel: Channel;
-  category: Category; type: 'daily' | 'season'; quantity: number; amountPaise: number;
+  category: Category; type: 'daily' | 'season'; pass: Pass | null; quantity: number; amountPaise: number;
   expiresAt: string; dates: string[]; notes: { date: string; note: string }[]; tournament: string; venue: string; timeZone: string;
   // A test event's tickets only work while that event is on the website.
   testEvent: boolean; closed: boolean;
@@ -45,7 +46,7 @@ export async function readBooking(token: string): Promise<Booking | null> {
   const [[row]] = await database().execute<BookingRow[]>(`
     SELECT b.hold_id AS holdId, b.reference, b.amount_paise AS amountPaise,
       IF(b.status = 'PENDING_PAYMENT' AND ch.expires_at <= UTC_TIMESTAMP(3), 'EXPIRED', b.status) AS status,
-      cg.name, cg.email, cg.mobile, b.channel, ch.category, ch.ticket_type AS type, ch.quantity, ch.expires_at AS expiresAt,
+      cg.name, cg.email, cg.mobile, b.channel, ch.category, ch.ticket_type AS type, ch.pass, ch.quantity, ch.expires_at AS expiresAt,
       b.gateway_order_id AS orderId,
       (SELECT COUNT(*) FROM tickets WHERE tickets.hold_id = b.hold_id) AS ticketCount,
       (SELECT issue FROM payments WHERE payments.hold_id = b.hold_id AND issue <> 'EXTRA_CHARGE' LIMIT 1) AS issue,

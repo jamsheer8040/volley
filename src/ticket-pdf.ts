@@ -1,10 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import fontkit from '@pdf-lib/fontkit';
-import { PDFDocument, PDFString, concatTransformationMatrix, degrees, popGraphicsState, pushGraphicsState, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import { PDFDocument, PDFString, concatTransformationMatrix, degrees, popGraphicsState, pushGraphicsState, rgb, type PDFEmbeddedPage, type PDFFont, type PDFPage } from 'pdf-lib';
 import QRCode from 'qrcode';
 import { printLayouts, type PerPage } from './print-layouts.ts';
-import { mapLink, qrArea, ticketSize, ticketTexts, venueAreas, type TicketFont } from './ticket-design.ts';
+import { artwork, mapLink, qrArea, ticketSize, ticketTexts, venueAreas, type TicketFont } from './ticket-design.ts';
 import type { TicketSet } from './tickets.ts';
 
 const files: Record<TicketFont, string> = {
@@ -20,11 +20,12 @@ function printable(known: Set<number>, text: string) {
   return /[A-Za-z0-9]/.test(kept) ? kept : '';
 }
 
-// A new PDF, and a function that draws one ticket at the bottom left of a page.
-async function ticketDocument() {
+// A new PDF, and a function that draws one of these tickets at the bottom left of a page.
+async function ticketDocument(sets: TicketSet[]) {
   const pdf = await PDFDocument.create();
   pdf.registerFontkit(fontkit);
-  const [background] = await pdf.embedPdf(await readFile(join(process.cwd(), 'src/ticket-background.pdf')));
+  const backgrounds: Record<string, PDFEmbeddedPage> = {};
+  for (const name of new Set(sets.map(artwork))) [backgrounds[name]] = await pdf.embedPdf(await readFile(join(process.cwd(), 'src', `${name}.pdf`)));
   const fonts = {} as Record<TicketFont, PDFFont>;
   for (const font of Object.keys(files) as TicketFont[]) {
     fonts[font] = await pdf.embedFont(await readFile(join(process.cwd(), 'node_modules/@fontsource', files[font])), { subset: true });
@@ -38,7 +39,7 @@ async function ticketDocument() {
   const setTitle = (event: string, name: string) => pdf.setTitle(`${printable(known, event) || 'Volleyball'} tickets ${name}`);
 
   const draw = (page: PDFPage, set: TicketSet, index: number) => {
-    page.drawPage(background, { x: 0, y: 0, width, height });
+    page.drawPage(backgrounds[artwork(set)], { x: 0, y: 0, width, height });
 
     const { modules } = QRCode.create(set.tickets[index].qr, { errorCorrectionLevel: 'M' });
     const cell = qrArea.side * point / modules.size;
@@ -70,7 +71,7 @@ async function ticketDocument() {
 // The customer's own file, with one ticket on each A5 page.
 export async function ticketPdf(set: TicketSet) {
   const { booking, tickets } = set;
-  const { pdf, draw, setTitle } = await ticketDocument();
+  const { pdf, draw, setTitle } = await ticketDocument([set]);
   setTitle(booking.tournament, booking.reference);
   for (const index of tickets.keys()) {
     const page = pdf.addPage([width, height]);
@@ -92,7 +93,7 @@ const a4 = { short: 595.28, long: 841.89 }, margin = 16;
 
 // A4 pages for the office printer: one, two, four or eight tickets, with lines to cut along.
 export async function ticketSheets(tickets: PrintTicket[], perPage: PerPage) {
-  const { pdf, draw, setTitle } = await ticketDocument();
+  const { pdf, draw, setTitle } = await ticketDocument(tickets.map(({ set }) => set));
   setTitle(tickets[0].set.booking.tournament, 'to print');
   // Eight tickets are small already, so less paper is left empty between them.
   const { columns, rows, wide } = printLayouts[perPage], gap = perPage === 8 ? 8 : 16;

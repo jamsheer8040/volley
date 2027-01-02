@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
@@ -18,12 +19,15 @@ import { disableTestEvent, startTestEvent } from '../src/events.ts';
 import { POST as eventsRoute } from '../app/api/admin/events/route.ts';
 import { GET as inventoryList, PATCH as dailySwitch, PUT as inventoryRoute } from '../app/api/admin/inventory/route.ts';
 import { GET as daysRoute } from '../app/api/admin/match-days/route.ts';
-import { ticketTexts } from '../src/ticket-design.ts';
-import { ticketPdf } from '../src/ticket-pdf.ts';
+import { artwork, ticketTexts } from '../src/ticket-design.ts';
+import { ticketPdf, ticketSheets } from '../src/ticket-pdf.ts';
 import { readTickets } from '../src/tickets.ts';
 import { listPrintable, printTickets, type PrintChoice } from '../src/ticket-print.ts';
 import { ticketList } from '../src/ticket-list.ts';
 import { GET as ticketListRoute } from '../app/api/admin/ticket-list/route.ts';
+import type { Pass } from '../src/pass-names.ts';
+import { readPasses } from '../src/passes.ts';
+import { GET as passList, POST as passGive, PUT as passSeats } from '../app/api/admin/passes/route.ts';
 import { readTicketNumbers } from '../src/ticket-numbers.ts';
 import { GET as numbersRoute, PUT as numbersChange } from '../app/api/admin/ticket-numbers/route.ts';
 import { GET as printRoute } from '../app/api/admin/print/route.ts';
@@ -395,10 +399,14 @@ test('a gate set on the scanner account wins over the phone', { skip }, async ()
   assert.deepEqual((await getStaff(await asStaff(id)))?.gate, ['Chair']);
   assert.equal(await post({ gate: ['VIP'] }), 'WRONG_GATE');
   assert.equal(await post(), 'WRONG_GATE');
+  // A new phone never chose a gate, so it sends an empty list.
+  assert.equal(await post({ gate: [] }), 'WRONG_GATE');
   assert.equal((await updateStaff(1, id, 'gate', 'VIP')).status, 400);
   assert.equal((await updateStaff(1, 1, 'gate', ['VIP'])).status, 403);
   assert.equal((await updateStaff(1, id, 'gate', [])).status, 200);
   assert.equal((await account()).gate, null);
+  // Now the phone has to choose.
+  assert.equal(await post({ gate: [] }), undefined);
   assert.equal(await post({ gate: ['Chair'] }), 'WRONG_GATE');
   assert.equal(await post({ gate: ['VIP'] }), 'ALLOWED');
 });
@@ -1538,5 +1546,193 @@ test('ticket numbers are a secret code and a 3-digit ending, and the gate list h
     assert.equal((await sellTickets(1, daily(2), guest(), received(100000))).status, 201);
   } finally {
     await database().query("UPDATE tournaments SET serial_code = '', serial_start = 8041, serial_last = NULL WHERE id = 1");
+  }
+});
+
+// Free passes from the committee. The guest seats go back to 50 and 50 before every test that changes them.
+const guestSeats = (gallery: number, chair: number) => database().query('UPDATE tournaments SET guest_gallery = ?, guest_chair = ? WHERE id = 1', [gallery, chair]);
+const giveRoute = async (staffId: number, body: object) => await passGive(await asStaff(staffId, { id: randomUUID(), pass: 'ELITE', gate: 'Chair', quantity: 1, name: 'Guest of honour', mobile: '9876500001', ...body }));
+async function givePass(pass: Pass, quantity = 1, over: object = {}) {
+  const response = await giveRoute(1, { pass, quantity, ...over }), { reference, error } = await response.json();
+  assert.equal(response.status, 201, error);
+  const token = (await ticketLink(1, reference)).link!.split('/').pop()!;
+  return { reference: reference as string, token, set: (await readTickets(token))!, tickets: (await readTickets(token))!.tickets };
+}
+
+test('only admins give free passes, with their own numbers and never past the guest seats', { skip }, async () => {
+  const issuer = await issuerAccount();
+  for (const staff of [2, issuer]) {
+    assert.equal((await giveRoute(staff, {})).status, 403);
+    assert.equal((await passList(await asStaff(staff))).status, 403);
+    assert.equal((await passSeats(await asStaff(staff, { gallery: 20, chair: 20 }))).status, 403);
+  }
+  assert.equal((await passGive(await asStaff(1, {}, 'https://other.test'))).status, 403);
+  for (const bad of [{ pass: 'GOLD' }, { pass: null }, { gate: 'Gallery' }, { gate: 'VIP' }, { pass: 'VIP', gate: 'VIP' }, { pass: 'VIP', gate: null }, { quantity: 0 }, { quantity: 21 }, { quantity: 1.5 }, { quantity: '2' }, { name: ' ' }, { mobile: '12' }, { id: 'x' }, { email: 'x' }]) {
+    assert.equal((await giveRoute(1, bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await (await giveRoute(1, { gate: 'Gallery' })).json()).error, 'ELITE PASS is for the Chair gate.');
+  assert.deepEqual(await readPasses(), { seats: { Gallery: 50, Chair: 50 }, taken: { Gallery: 0, Chair: 0 }, given: [] });
+  try {
+    await guestSeats(4, 5);
+    const [sold] = await issue(...season()), before = await vipLeft();
+    const elite = await givePass('ELITE', 2), gallery = await givePass('VIP', 3, { gate: 'Gallery' });
+    assert.deepEqual([...elite.tickets, ...gallery.tickets].map(({ serial }) => serial), [2001, 2002, 2003, 2004, 2005]);
+    assert.deepEqual(await vipLeft(), before);
+    const [next] = await issue(...season());
+    assert.deepEqual([sold.serial, next.serial], [8041, 8042]);
+
+    // A lost reply repeats the request, and admins can press the button together.
+    const id = randomUUID(), again = await Promise.all([giveRoute(1, { id }), giveRoute(1, { id }), giveRoute(1, { id })]);
+    assert.deepEqual(again.map(({ status }) => status).sort(), [200, 200, 201]);
+    assert.equal(new Set(await Promise.all(again.map(async (response) => (await response.json()).reference))).size, 1);
+    const rush = await Promise.all(Array.from({ length: 5 }, (_, n) => giveRoute(1, { pass: n % 2 ? 'VIP' : 'ELITE' })));
+    assert.deepEqual(rush.map(({ status }) => status).sort(), [201, 201, 409, 409, 409]);
+    assert.equal((await rush.find(({ status }) => status === 409)!.json()).error, 'All Chair guest seats are given.');
+    // A full Chair does not stop Gallery, and the other way around.
+    assert.equal((await (await giveRoute(1, { pass: 'VIP', gate: 'Gallery', quantity: 2 })).json()).error, 'Only 1 Gallery guest seat is left.');
+    assert.equal((await givePass('VIP', 1, { gate: 'Gallery' })).tickets[0].serial, 2009);
+    const office = await readPasses(), first = office.given.at(-1)!;
+    assert.deepEqual([office.taken, office.given.length], [{ Gallery: 4, Chair: 5 }, 9]);
+    assert.deepEqual([first.serial, first.pass, first.gate, first.staff, first.mobile, first.used], [2001, 'ELITE', 'Chair', 'a@example.test', '+919876500001', []]);
+
+    // A used id of a sold ticket is never answered with that ticket.
+    const [[{ hold_id: soldHold }]] = await database().query<any[]>('SELECT hold_id FROM tickets WHERE serial = 8041');
+    assert.equal((await giveRoute(1, { id: soldHold })).status, 409);
+
+    // Cancelling gives the seat back. The number is not used again.
+    assert.equal((await cancelSale(1, gallery.reference, 'Not coming')).status, 200);
+    assert.deepEqual([(await readPasses()).taken, (await scan(gallery.tickets[0].qr)).result], [{ Gallery: 1, Chair: 5 }, 'BLOCKED']);
+    assert.equal((await givePass('VIP', 1, { gate: 'Gallery' })).tickets[0].serial, 2010);
+    assert.deepEqual(await salesByStaff(), []);
+  } finally { await guestSeats(50, 50); }
+});
+
+test('passes are free, but nothing else can be', { skip }, async () => {
+  const { reference } = await givePass('VIP', 2);
+  const [[row]] = await database().query<any[]>('SELECT b.*, ch.unit_price_paise, ch.pass, ch.category, ch.ticket_type FROM bookings AS b JOIN checkout_holds AS ch ON ch.id = b.hold_id WHERE reference = ?', [reference]);
+  assert.deepEqual([Number(row.amount_paise), row.unit_price_paise, row.status, row.channel, row.pass, row.category, row.ticket_type], [0, 0, 'PAID', 'OFFICE', 'VIP', 'Chair', 'season']);
+  const order = await reserve(daily(1));
+  await assert.rejects(database().query('UPDATE bookings SET amount_paise = 0 WHERE hold_id = ?', [order.id]), /bookings_priced/);
+  for (const change of ["pass = 'ELITE'", "pass = 'VIP'"]) await assert.rejects(database().query(`UPDATE checkout_holds SET ${change} WHERE id = ?`, [order.id]), /holds_pass/);
+  await assert.rejects(database().query("UPDATE checkout_holds SET pass = 'ELITE', category = 'Gallery' WHERE pass = 'VIP'"), /holds_pass/);
+  assert.equal((await sellRoute(await asStaff(1, { id: randomUUID(), type: 'season', category: 'VIP', quantity: 1, date: null, pass: 'VIP', payment: { method: 'cash', amountPaise: 0 }, guest: { name: 'A', mobile: '9876500001', email: '', expectedPricePaise: 0, expectedDates: dates } }))).status, 400);
+  const [[ordinary]] = await database().query<any[]>('SELECT pass FROM checkout_holds WHERE id = ?', [order.id]);
+  assert.equal(ordinary.pass, null);
+  const csv = await exportBookings(1);
+  assert.ok(csv.includes('"COMPLIMENTARY PASS"') && csv.includes('"0.00"'));
+});
+
+test('an ELITE PASS enters once every match day, a COMPLIMENTARY PASS once in the whole tournament', { skip }, async () => {
+  const { tickets: [elite] } = await givePass('ELITE'), { tickets: [first, later, race] } = await givePass('VIP', 3);
+  const days = async (qr: string, ...list: string[]) => { const results = []; for (const date of list) results.push((await scan(qr, { date })).result); return results; };
+  assert.deepEqual(await days(elite.qr, dates[0], dates[0], dates[1], dates[1], '2099-01-04'), ['ALLOWED', 'ALREADY_USED', 'ALLOWED', 'ALREADY_USED', 'EXPIRED']);
+  assert.deepEqual(await days(first.qr, '2099-01-01', dates[0], dates[0], dates[1], '2099-01-04'), ['WRONG_DAY', 'ALLOWED', 'ALREADY_USED', 'ALREADY_USED', 'ALREADY_USED']);
+
+  // Missing the first day costs nothing, and the wrong gate never uses the pass.
+  const wrong = await scan(later.qr, { date: dates[1], gate: ['Gallery'] });
+  assert.deepEqual([wrong.result, wrong.category], ['WRONG_GATE', 'Chair']);
+  const entered = await scan(later.qr, { date: dates[1], gate: ['Chair'] });
+  assert.deepEqual([entered.result, entered.pass, entered.category, entered.label, entered.name], ['ALLOWED', 'VIP', 'Chair', '2003', 'Guest of honour']);
+  const { tickets: [inGallery] } = await givePass('VIP', 1, { gate: 'Gallery' });
+  assert.deepEqual([(await scan(inGallery.qr, { gate: ['Chair'] })).result, (await scan(inGallery.qr, { gate: ['Gallery'] })).result, (await scan(inGallery.qr, { gate: ['Chair'] })).result], ['WRONG_GATE', 'ALLOWED', 'ALREADY_USED']);
+  assert.equal((await scan(elite.qr, { date: dates[0], gate: ['Gallery'] })).result, 'ALREADY_USED');
+  assert.equal((await scan(later.qr, { date: dates[1] })).result, 'ALREADY_USED');
+
+  const requestId = randomUUID();
+  assert.deepEqual([(await scan(race.qr, { requestId })).result, (await scan(race.qr, { requestId })).result], ['ALLOWED', 'ALLOWED']);
+  const { tickets: [rush] } = await givePass('VIP');
+  const results = await Promise.all(Array.from({ length: 6 }, () => scan(rush.qr)));
+  assert.equal(results.filter(({ result }) => result === 'ALLOWED').length, 1);
+
+  // A sold season ticket answers exactly as before, without a word about passes.
+  const [sold] = await issue(...season()), scanned = await scan(sold.qr);
+  assert.deepEqual(['pass' in scanned, scanned.result, await days(sold.qr, dates[0], dates[1], dates[1])], [false, 'ALLOWED', ['ALREADY_USED', 'ALLOWED', 'ALREADY_USED']]);
+  assert.deepEqual((await readPasses()).given.find(({ serial }) => serial === elite.serial)!.used, dates);
+});
+
+test('the paper lists follow the same rules for passes', { skip }, async () => {
+  const [sold] = await issue(...season());
+  const { tickets: [elite] } = await givePass('ELITE'), { tickets: [vip, free] } = await givePass('VIP', 2);
+  assert.equal((await scan(vip.qr)).result, 'ALLOWED');
+  assert.equal((await scan(elite.qr)).result, 'ALLOWED');
+  const list = await gateList(1, dates[1]);
+  assert.deepEqual(list.rows.map(({ serial, pass, enteredAt }) => [serial, pass, Boolean(enteredAt)]), [[elite.serial, 'ELITE', false], [vip.serial, 'VIP', true], [free.serial, 'VIP', false], [sold.serial, null, false]]);
+  assert.deepEqual(list.ranges, [{ code: '', first: 8041, last: 8041, stopped: '' }, { code: '', first: 2001, last: 2003, stopped: '2002', passes: true }]);
+  assert.ok(gateListCsv(list).includes('"ELITE PASS"'));
+
+  const save = (date: string, ...serials: number[]) => onClock(date, () => savePaperEntries(1, date, serials));
+  assert.deepEqual(await save(dates[1], elite.serial, vip.serial, free.serial), { saved: [elite.serial, free.serial], already: [vip.serial], refused: [] });
+  assert.equal((await scan(free.qr, { date: dates[1] })).result, 'ALREADY_USED');
+  const listed = (await ticketList()).map(({ serial, pass, entered }) => [serial, pass, entered]);
+  assert.deepEqual(listed, [[elite.serial, 'ELITE', dates], [vip.serial, 'VIP', [dates[0]]], [free.serial, 'VIP', [dates[1]]], [sold.serial, null, []]]);
+  const printed = await printTickets(1, { perPage: 4, date: null, category: 'Chair', from: 2001, to: 2999, serials: null });
+  assert.ok('pdf' in printed && printed.count === 3);
+  assert.equal((await findBookings('2002', 'all')).bookings[0].pass, 'VIP');
+});
+
+test('a pass says what it is, and never shows a price', { skip }, async () => {
+  const drawn = (set: Awaited<ReturnType<typeof givePass>>['set']) => ticketTexts(set, 0, { width: (value: string, _: unknown, size: number) => value.length * size * 0.5, readable: (text: string) => text }).map(({ value }) => value).join(' ');
+  const elite = drawn((await givePass('ELITE')).set), vip = drawn((await givePass('VIP', 1, { gate: 'Gallery' })).set);
+  assert.match(elite, /ELITE PASS every match day .*Gate Chair .*Complimentary.*One entry on every match day\./);
+  assert.match(vip, /Any 1 of 2 match days COMPLIMENTARY PASS any one day .*Gate Gallery .*Complimentary/);
+  for (const text of [elite, vip]) assert.ok(!/INR|season pass|refund/.test(text), text);
+  const hold = await reserve(...season());
+  await simulatePayment(hold.token);
+  assert.match(drawn((await readTickets(hold.token))!), /2 match days VIP, season pass .*Paid INR 800\.00.*One entry per match day\. No re-entry\. No cancellation, refund or exchange\./);
+});
+
+test('each pass has its own colour, and other tickets keep the normal one', { skip }, async () => {
+  const hold = await reserve(...season());
+  await simulatePayment(hold.token);
+  const sets = [(await givePass('ELITE')).set, (await givePass('VIP')).set, (await readTickets(hold.token))!];
+  assert.deepEqual(sets.map(artwork), ['ticket-background-elite', 'ticket-background-vip', 'ticket-background']);
+  const colors = sets.map((set) => new Set(ticketTexts(set, 0, { width: (value, _, size) => value.length * size * 0.5, readable: (text) => text }).map(({ color }) => color)));
+  assert.deepEqual([...colors[2]], ['#ffffff', '#3a1160', '#66507c', '#4b3561', '#2a0a49']);
+  assert.ok(!colors[0].has('#3a1160') && !colors[1].has('#ffffff'));
+  // A sheet can hold all of them, and the PDF and the picture both have their artwork.
+  const pdf = await ticketSheets(sets.map((set) => ({ set, index: 0 })), 4);
+  assert.equal(Buffer.from(pdf.subarray(0, 5)).toString(), '%PDF-');
+  for (const set of sets) assert.ok(existsSync(`public/${artwork(set)}.svg`) && (await ticketPdf(set)).length > 50_000);
+});
+
+test('a used COMPLIMENTARY PASS works again only when an admin allows it after rain', { skip }, async () => withDayChanges(async () => {
+  const { tickets: [used] } = await givePass('VIP'), { tickets: [kept] } = await givePass('VIP');
+  assert.equal((await scan(used.qr)).result, 'ALLOWED');
+  // Both passes still have the other day, so nothing has to move.
+  assert.deepEqual(await cancelDay(1, dates[0], null, 'Rain', true).then(({ status }) => status), 400);
+  assert.deepEqual(await cancelDay(1, dates[0], dates[1], 'Rain', true), { status: 200, moved: 0 });
+  for (const qr of [used.qr, kept.qr]) assert.deepEqual([(await scan(qr, { date: dates[1] })).result, (await scan(qr, { date: dates[1] })).result], ['ALLOWED', 'ALREADY_USED']);
+}));
+
+test('guest seats are counted apart from the seats that are sold', { skip }, async () => {
+  const save = async (gallery: unknown, chair: unknown) => { const response = await passSeats(await asStaff(1, { gallery, chair })); return [response.status, (await response.json()).error]; };
+  const inventory = async () => (await database().query<any[]>('SELECT * FROM match_day_inventory ORDER BY match_day_id, category'))[0];
+  const before = await inventory();
+  const chair = (quantity: number, id = randomUUID()): HoldRequest => ({ id, type: 'season', category: 'Chair', date: null, quantity });
+  try {
+    for (const [gallery, seats] of [[-1, 5], [1.5, 5], ['20', 5], [null, 5], [5, 5001], [5, undefined]]) assert.equal((await save(gallery, seats))[0], 400);
+    await givePass('ELITE', 3);
+    assert.deepEqual(await save(50, 2), [409, '3 Chair guest seats are already given, so the number cannot be smaller.']);
+    assert.deepEqual([await save(0, 3), await save(0, 3), (await readPasses()).seats], [[200, undefined], [200, undefined], { Gallery: 0, Chair: 3 }]);
+    assert.equal((await (await giveRoute(1, { pass: 'VIP', gate: 'Gallery' })).json()).error, 'All Gallery guest seats are given.');
+    assert.deepEqual(await inventory(), before);
+
+    // Only 2 Chair places are for sale. Guests do not take them, and sold tickets do not take guest seats.
+    await database().query("INSERT INTO match_day_inventory VALUES (1, 'Chair', 2, 0, 50000, TRUE), (2, 'Chair', 2, 0, 50000, TRUE)");
+    await database().query("INSERT INTO season_products VALUES (1, 'Chair', 80000, TRUE)");
+    const left = async () => (await readCatalog())!.season.Chair.remaining;
+    assert.equal(await left(), 2);
+    await save(0, 10);
+    await givePass('VIP', 5);
+    assert.equal(await left(), 2);
+    await sell(1, chair(2), received(160000), guest({ expectedPricePaise: 80000, expectedDates: dates }));
+    assert.equal(await left(), 0);
+    assert.equal((await sellTickets(1, chair(1), guest({ expectedPricePaise: 80000, expectedDates: dates }), received(80000))).status, 409);
+    assert.equal((await givePass('VIP', 2)).tickets.length, 2);
+    assert.equal((await readPasses()).taken.Chair, 10);
+  } finally {
+    await guestSeats(50, 50);
+    await database().query("DELETE FROM match_day_inventory WHERE category = 'Chair'");
+    await database().query("DELETE FROM season_products WHERE category = 'Chair'");
   }
 });

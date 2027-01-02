@@ -10,6 +10,7 @@ import BookingsPanel from './bookings-panel';
 import DayChanges, { type MatchDay } from './day-changes';
 import EventPanel from './event-panel';
 import GateListPanel from './gate-list-panel';
+import PassesPanel from './passes-panel';
 import IssuePanel from './issue-panel';
 import PaymentSettingsPanel from './payment-settings-panel';
 import { formatDate, request, RequestError } from './request.ts';
@@ -26,7 +27,7 @@ type Role = 'SUPER_ADMIN' | 'ADMIN' | 'SCANNER' | 'ISSUER';
 const isAdmin = (role?: Role) => role === 'ADMIN' || role === 'SUPER_ADMIN';
 const staffApi = '/api/staff/session';
 const adminApi = '/api/admin';
-const tabs = { bookings: 'Bookings', issue: 'Issue tickets', print: 'Print tickets', gateList: 'Gate list', agents: 'Agents', staff: 'Staff accounts', payments: 'Payment settings', setup: 'Tournament setup' };
+const tabs = { bookings: 'Bookings', issue: 'Issue tickets', print: 'Print tickets', gateList: 'Gate list', agents: 'Agents', passes: 'Free passes', staff: 'Staff accounts', payments: 'Payment settings', setup: 'Tournament setup' };
 type Tab = keyof typeof tabs;
 
 async function loadAdmin(event: 'live' | 'real' = 'live'): Promise<AdminData> {
@@ -231,6 +232,7 @@ export default function AdminPanel({ configured }: { configured: boolean }) {
           {tab === 'print' && <PrintPanel busy={busy} run={run} />}
           {tab === 'gateList' && <GateListPanel busy={busy} run={run} setNotice={setNotice} />}
           {tab === 'agents' && <AgentsPanel busy={busy} run={run} setNotice={setNotice} onOpen={(reference) => show('bookings', reference)} />}
+          {tab === 'passes' && <PassesPanel busy={busy} run={run} setNotice={setNotice} onOpen={(reference) => show('bookings', reference)} />}
           {tab === 'staff' && <StaffPanel busy={busy} run={run} setNotice={setNotice} />}
           {tab === 'setup' && <>
           {data.live && <EventPanel live={data.live} real={data.real} superAdmin={role === 'SUPER_ADMIN'} busy={busy} run={run} setNotice={setNotice}

@@ -4,6 +4,7 @@ import { allowAttempt, attemptsUsed } from './attempt-limit.ts';
 import { recordAudit } from './audit.ts';
 import { database, inTransaction } from './db.ts';
 import type { Category } from './inventory.ts';
+import type { Pass } from './pass-names.ts';
 import { localDate } from './schedule.ts';
 import { testPaymentsEnabled } from './test-payments.ts';
 import { codeHash, qrHash } from './ticket-keys.ts';
@@ -11,6 +12,8 @@ import { codeHash, qrHash } from './ticket-keys.ts';
 export type ScanResult = 'ALLOWED' | 'ALREADY_USED' | 'WRONG_GATE' | 'WRONG_DAY' | 'EXPIRED' | 'INVALID' | 'BLOCKED' | 'MANUAL_DISABLED' | 'TOO_MANY_CODES' | 'EVENT_DISABLED';
 export type Scan = {
   result: ScanResult; category?: string; type?: 'daily' | 'season'; number?: string; serial?: number; label?: string; coupon?: string | null;
+  // Only for the free passes from the committee.
+  pass?: Pass;
   // The person who booked. Others may hold the rest of the booking's tickets.
   name?: string; mobile?: string;
   admittedAt?: string; nextDate?: string; today: string;
@@ -26,7 +29,7 @@ const utc = (value: string) => value.replace(' ', 'T') + 'Z';
 type Tournament = RowDataPacket & { id: number; timeZone: string; manualCode: number };
 type TicketRow = RowDataPacket & {
   id: string; holdId: string; status: 'VALID' | 'BLOCKED'; bookingStatus: string; method: string | null; number: string; serial: number; label: string; coupon: string | null;
-  category: Category; type: 'daily' | 'season'; tournamentId: number; kind: string; name: string; mobile: string;
+  category: Category; type: 'daily' | 'season'; pass: Pass | null; tournamentId: number; kind: string; name: string; mobile: string;
 };
 
 export async function activeGate() {
@@ -75,7 +78,7 @@ async function redeem(connection: PoolConnection, ticketId: string, gate: { id: 
   const [[ticket]] = await connection.execute<TicketRow[]>(`
     SELECT tickets.id, tickets.hold_id AS holdId, tickets.status, tickets.serial, CONCAT(tickets.serial_code, tickets.serial) AS label, c.name AS coupon, b.status AS bookingStatus, payments.method,
       CONCAT(b.reference, '-', LPAD(tickets.sequence, 2, '0')) AS number,
-      ch.category, ch.ticket_type AS type, ch.tournament_id AS tournamentId, t.kind, cg.name, cg.mobile
+      ch.category, ch.ticket_type AS type, ch.pass, ch.tournament_id AS tournamentId, t.kind, cg.name, cg.mobile
     FROM tickets JOIN bookings AS b ON b.hold_id = tickets.hold_id JOIN checkout_holds AS ch ON ch.id = b.hold_id
     JOIN checkout_guests AS cg ON cg.hold_id = b.hold_id JOIN tournaments AS t ON t.id = ch.tournament_id
     LEFT JOIN payments ON payments.id = b.fulfilled_payment_id ${withCoupon} WHERE tickets.id = ?
@@ -84,7 +87,7 @@ async function redeem(connection: PoolConnection, ticketId: string, gate: { id: 
   if (!['PAID', 'CANCELLED'].includes(ticket.bookingStatus) || ticket.tournamentId !== gate.id || (ticket.method === 'test' && !testPaymentsEnabled())) {
     return { result: 'INVALID', today };
   }
-  const about = { category: ticket.category, type: ticket.type, number: ticket.number, serial: ticket.serial, label: ticket.label, coupon: ticket.coupon, name: ticket.name, mobile: ticket.mobile, today };
+  const about = { category: ticket.category, type: ticket.type, number: ticket.number, serial: ticket.serial, label: ticket.label, coupon: ticket.coupon, ...(ticket.pass && { pass: ticket.pass }), name: ticket.name, mobile: ticket.mobile, today };
   if (ticket.status === 'BLOCKED' || ticket.bookingStatus === 'CANCELLED') return { result: 'BLOCKED', ...about };
 
   const [days] = await connection.execute<(RowDataPacket & { id: number; date: string; status: string })[]>(`
@@ -99,7 +102,8 @@ async function redeem(connection: PoolConnection, ticketId: string, gate: { id: 
   if (repeated) return { result: 'ALLOWED', ...about, admittedAt: utc(repeated.admittedAt) };
 
   const day = days.find(({ date, status }) => date === today && status === 'PUBLISHED');
-  const scope = ticket.type === 'daily' ? 0 : day?.id;
+  // 0 means one entry in all. A COMPLIMENTARY PASS is for any day, but for one day only.
+  const scope = ticket.type === 'daily' || ticket.pass === 'VIP' ? 0 : day?.id;
   const earlier = used.find((entry) => entry.scope === scope);
   if (earlier) return { result: 'ALREADY_USED', ...about, admittedAt: utc(earlier.admittedAt) };
   if (!day || scope === undefined) {

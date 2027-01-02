@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { CouponAgent } from '../../src/agents.ts';
+import { passNames } from '../../src/pass-names.ts';
 import type { ListedTicket } from '../../src/ticket-list.ts';
 import AgentOptions from './agent-options';
 import { formatDate, phone, request, type PanelProps } from './request.ts';
@@ -35,8 +36,11 @@ export default function TicketListPanel({ busy, run, setNotice, onOpen }: Props)
   const words = search.trim().toLowerCase(), digits = words.replace(/[\s()+-]/g, '');
   const rows = tickets?.filter((row) => (!agent || row.agentId === agent) && (!words
     || [row.label, row.name, row.coupon, row.agent, row.reference].some((text) => text?.toLowerCase().includes(words)) || (digits && row.mobile.includes(digits)))) ?? [];
-  const count = (category: string) => rows.filter((row) => row.category === category).length;
-  const seats = [...new Set(rows.map(({ category }) => category))].map((category) => `${category} ${count(category)}`).join(' · ');
+  const kind = ({ pass, category }: ListedTicket) => pass ? passNames[pass] : category;
+  const count = (name: string) => rows.filter((row) => kind(row) === name).length;
+  // A COMPLIMENTARY PASS that was used has no other day left to tick.
+  const canTick = (row: ListedTicket, day: string) => !row.blocked && row.days.includes(day) && (row.pass !== 'VIP' || !row.entered.length || row.entered.includes(day));
+  const seats = [...new Set(rows.map(kind))].map((category) => `${category} ${count(category)}`).join(' · ');
 
   const days = [...new Set(tickets?.flatMap((row) => row.days))].sort();
 
@@ -61,9 +65,9 @@ export default function TicketListPanel({ busy, run, setNotice, onOpen }: Props)
       {rows.length ? <div className="table-scroll"><table>
         <thead><tr><th>Ticket</th><th>Buyer name</th><th>Mobile</th><th>Coupon</th><th>Secret code</th><th>Agent</th>{days.map((day) => <th className="print-only" key={day}>{formatDate(day).replace(/ \d{4}$/, '')}</th>)}</tr></thead>
         <tbody>{rows.map((row) => <tr key={row.serial}>
-          <th scope="row"><button type="button" className="plain" disabled={busy} aria-label={`Open ticket ${row.serial}`} onClick={() => onOpen(row.reference)}>{row.serial}</button>{row.blocked && <small>Blocked</small>}</th>
+          <th scope="row"><button type="button" className="plain" disabled={busy} aria-label={`Open ticket ${row.serial}`} onClick={() => onOpen(row.reference)}>{row.serial}</button>{row.pass && <small>{passNames[row.pass]}</small>}{row.blocked && <small>Blocked</small>}</th>
           <td>{row.name}</td><td>{phone(row.mobile)}</td><td>{row.coupon ?? '–'}</td><td>{row.label}</td><td>{row.agent ?? '–'}</td>
-          {days.map((day) => <td className="print-only" key={day}>{!row.blocked && row.days.includes(day) && <span className="tick-box">{row.entered.includes(day) ? '✓' : ''}</span>}</td>)}
+          {days.map((day) => <td className="print-only" key={day}>{canTick(row, day) && <span className="tick-box">{row.entered.includes(day) ? '✓' : ''}</span>}</td>)}
         </tr>)}</tbody>
       </table></div> : <p>{tickets.length ? 'No ticket matches this search.' : 'No tickets given yet.'}</p>}
     </section>}

@@ -8,6 +8,7 @@ import { readPaymentSettings } from '../../../src/payment-settings.ts';
 import OrderPanel from './order-panel';
 import PaymentPanel from './payment-panel';
 import VenueLink from '../../venue-link';
+import { passNames, passRules, ticketName } from '../../../src/pass-names.ts';
 import { readBooking, type BookingStatus } from '../../../src/bookings.ts';
 
 export const dynamic = 'force-dynamic';
@@ -34,7 +35,7 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
     ? 'Payment received. Your ticket could not be issued because this category sold out. Please contact the organizer with your booking reference.'
     : booking.status === 'PAYMENT_EXCEPTION' && booking.issue === 'DATE_PASSED'
       ? 'Payment received. Your ticket could not be issued because a match day on this booking is no longer available. Please contact the organizer with your booking reference.'
-      : statuses[booking.status].text;
+      : booking.pass && booking.status === 'PAID' ? `Your ${passNames[booking.pass]} is ready. ${passRules[booking.pass]} Use the ${booking.category} gate.` : statuses[booking.status].text;
   const pending = booking.status === 'PENDING_PAYMENT' && !booking.closed;
   const order = booking.channel === 'WHATSAPP' && (pending || booking.status === 'EXPIRED') && !booking.closed;
   const online = booking.channel === 'ONLINE' && !booking.closed;
@@ -84,11 +85,11 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
       <dl>
         <div><dt>Booking reference</dt><dd><strong>{booking.reference}</strong></dd></div>
         <div><dt>Event</dt><dd>{booking.tournament}<br /><VenueLink venue={booking.venue} /></dd></div>
-        <div><dt>Tickets</dt><dd>{booking.quantity} × {booking.category} {booking.type === 'daily' ? 'daily ticket' : 'season pass'}</dd></div>
+        <div><dt>Tickets</dt><dd>{booking.quantity} × {ticketName(booking)}</dd></div>
         <div><dt>{booking.dates.length > 1 ? 'Match days' : 'Match day'}</dt><dd>{booking.dates.map((date) => <span key={date}>{day.format(new Date(date))}<br /></span>)}</dd></div>
         <div><dt>Name</dt><dd>{booking.name}</dd></div>
         {booking.email && <div><dt>Email</dt><dd>{booking.email}</dd></div>}
-        <div><dt>Total</dt><dd><strong>{money.format(booking.amountPaise / 100)}</strong></dd></div>
+        <div><dt>Total</dt><dd><strong>{booking.pass ? 'Complimentary' : money.format(booking.amountPaise / 100)}</strong></dd></div>
       </dl>
       <a className="nav-book" href="/#tickets">{booking.status === 'EXPIRED' ? 'Book again' : 'Back to tickets'}</a>
     </main>

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CouponAgent } from '../../src/agents.ts';
 import type { BookingDetail, BookingFilter, BookingSummary } from '../../src/office.ts';
+import { ticketName } from '../../src/pass-names.ts';
 import type { TicketSet } from '../../src/tickets.ts';
 import { whatsappLink } from '../../src/whatsapp.ts';
 import AgentOptions from './agent-options';
@@ -25,10 +26,12 @@ const issues: Record<string, string> = {
 const actions: Record<string, string> = {
   ticket_link_opened: 'Opened the ticket link to send', ticket_blocked: 'Blocked', ticket_unblocked: 'Unblocked',
   payment_problem_settled: 'Settled a payment problem', tickets_issued: 'Confirmed payment and issued the tickets',
-  order_released: 'Released the order', sale_cancelled: 'Cancelled the booking',
+  order_released: 'Released the order', sale_cancelled: 'Cancelled the booking', pass_given: 'Gave the free pass',
 };
+const statusText = ({ pass, status }: BookingSummary) => pass && status === 'PAID' ? 'Free pass' : statuses[status];
 const isDraft = ({ channel, status }: BookingSummary) => channel === 'WHATSAPP' && status === 'PENDING_PAYMENT';
-const product = ({ quantity, category, type }: BookingSummary) => `${quantity} × ${category} ${type === 'daily' ? 'daily ticket' : 'season pass'}`;
+const product = (booking: BookingSummary) => `${booking.quantity} × ${ticketName(booking)}`;
+const price = ({ pass, amountPaise }: BookingSummary) => pass ? 'Free' : money.format(amountPaise / 100);
 const ticketNumber = (reference: string, sequence: number) => `${reference}-${String(sequence).padStart(2, '0')}`;
 
 
@@ -121,8 +124,8 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
           {found.bookings.map((row) => <li key={row.reference}>
             <button type="button" disabled={busy} onClick={() => void run(async () => { clearLink(); await open(row.reference); })}>
               <span><strong>{row.name}</strong><small>{row.reference} · {row.mobile}{{ ONLINE: '', WHATSAPP: ' · WhatsApp', OFFICE: row.agent ? '' : ' · Staff' }[row.channel]}{row.agent && <><br />Agent {row.agent}</>}</small></span>
-              <span>{product(row)}<small>{money.format(row.amountPaise / 100)}{row.test ? ' · test' : ''}</small></span>
-              <span className={`admin-badge ${row.problems ? 'is-bad' : ''}`}>{row.problems ? 'Payment problem' : isDraft(row) ? 'Draft, confirm payment' : statuses[row.status]}</span>
+              <span>{product(row)}<small>{price(row)}{row.test ? ' · test' : ''}</small></span>
+              <span className={`admin-badge ${row.problems ? 'is-bad' : ''}`}>{row.problems ? 'Payment problem' : isDraft(row) ? 'Draft, confirm payment' : statusText(row)}</span>
             </button>
           </li>)}
         </ul> : <p>{agent && !search ? 'No QR tickets given for this agent yet.' : 'No bookings found.'}</p>)}
@@ -147,14 +150,14 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
     <section className="admin-card booking-detail">
       <button type="button" className="plain" disabled={busy} onClick={() => { setBooking(undefined); clearLink(); void run(() => find(filter)); }}>← Back to bookings</button>
       <h2>{booking.reference}</h2>
-      <p><span className={`admin-badge ${booking.status === 'PAYMENT_EXCEPTION' ? 'is-bad' : ''}`}>{isDraft(booking) ? 'WhatsApp order draft, not paid yet' : statuses[booking.status]}</span>{booking.test && ' Test booking, not valid for entry'}</p>
+      <p><span className={`admin-badge ${booking.status === 'PAYMENT_EXCEPTION' ? 'is-bad' : ''}`}>{isDraft(booking) ? 'WhatsApp order draft, not paid yet' : statusText(booking)}</span>{booking.test && ' Test booking, not valid for entry'}</p>
       <dl>
         <div><dt>Name</dt><dd>{booking.name}</dd></div>
         <div><dt>Mobile</dt><dd>{booking.mobile}</dd></div>
         {booking.email && <div><dt>Email</dt><dd>{booking.email}</dd></div>}
         <div><dt>Tickets</dt><dd>{product(booking)}</dd></div>
         <div><dt>Match days</dt><dd>{booking.dates.map(formatDate).join(', ')}</dd></div>
-        <div><dt>Total</dt><dd>{money.format(booking.amountPaise / 100)}</dd></div>
+        <div><dt>Total</dt><dd>{price(booking)}</dd></div>
         <div><dt>Booked</dt><dd>{time(booking.createdAt)}</dd></div>
         <div><dt>Came through</dt><dd>{channels[booking.channel]}</dd></div>
         {booking.agent && <div><dt>Agent and coupons</dt><dd>{booking.agent}</dd></div>}
@@ -233,7 +236,7 @@ export default function BookingsPanel({ busy, run, setNotice, admin, initial }: 
             {payment.resolvedAt && <span>Settled {time(payment.resolvedAt)} by {payment.resolvedBy}: {payment.note}</span>}</div>
           {payment.issue && !payment.resolvedAt && <ReasonForm busy={busy} button="Mark as settled" label="What was done (for example, refunded in Razorpay)"
             onSubmit={(reason) => act({ action: 'settle', payment: payment.id, reason }, 'Payment problem settled.')} />}
-        </li>)}</ul> : <p>No payment has been received.</p>}
+        </li>)}</ul> : <p>{booking.pass ? 'This is a free pass from the committee, so there is nothing to pay.' : 'No payment has been received.'}</p>}
         {booking.canCheck && <button type="button" disabled={busy} onClick={() => act({ action: 'check' }, 'Payment details are up to date.')}>Check with Razorpay</button>}
       </div>
 

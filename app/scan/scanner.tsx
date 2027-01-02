@@ -4,6 +4,7 @@ import jsQR from 'jsqr';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Scan, ScanResult } from '../../src/gate.ts';
 import { isCategory, ticketCategories, type Category } from '../../src/inventory.ts';
+import { passNames } from '../../src/pass-names.ts';
 import { welcomeText } from '../../src/welcome.ts';
 
 type Summary = {
@@ -308,12 +309,13 @@ export default function Scanner() {
               <span className="scan-icon" aria-hidden="true">{scan.result === 'ALLOWED' ? '✓' : scan.result === 'WRONG_GATE' ? '➜' : '✕'}</span>
               <h2>{titles[scan.result]}</h2>
               {scan.result === 'WRONG_GATE' && <p>Do not let in here. Send to</p>}
-              {scan.category && <p className="scan-category">{scan.category}{scan.result === 'WRONG_GATE' && ' gate'}</p>}
+              {scan.category && (scan.pass && scan.result !== 'WRONG_GATE' ? <p className="scan-category scan-pass">{passNames[scan.pass]}</p> : <p className="scan-category">{scan.category}{scan.result === 'WRONG_GATE' && ' gate'}</p>)}
               {scan.result === 'WRONG_GATE' && <p>The ticket is not used and still works there.</p>}
-              {scan.type && <p>{scan.type === 'daily' ? 'Daily ticket' : 'Season pass'} · {scan.number} · <strong>{scan.label}</strong></p>}
+              {scan.type && <p>{scan.pass ? `${scan.category}, ${passNames[scan.pass]}` : scan.type === 'daily' ? 'Daily ticket' : 'Season pass'} · {scan.number} · <strong>{scan.label}</strong></p>}
               {scan.coupon && <p>Coupon <strong>{scan.coupon}</strong></p>}
               {scan.name && <p className="scan-person"><small>Booked by</small><strong>{scan.name}</strong><span>{scan.mobile}</span></p>}
               {scan.result === 'ALREADY_USED' && scan.admittedAt && <p>Entered {new Date(scan.admittedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: summary?.timeZone })}</p>}
+              {scan.result === 'ALREADY_USED' && scan.pass === 'VIP' && <p>A {passNames.VIP} is for one day only in the whole tournament.</p>}
               {scan.result === 'WRONG_DAY' && scan.nextDate && <p>Valid from {dayText(scan.nextDate)}</p>}
               {scan.result === 'TOO_MANY_CODES' && <p>Wait 15 minutes, or scan the QR code.</p>}
               {scan.result === 'EVENT_DISABLED' && <p>Contact admin. This ticket is from a test event and cannot be used.</p>}

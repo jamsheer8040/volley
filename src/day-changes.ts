@@ -95,8 +95,8 @@ export const cancelDay = (staffId: number, from: string, replacement: string | n
 
   const released = reentry ? await releaseEntries(connection, day.id) : 0;
   // A pass that has no other match day left would be worthless, so it moves like a daily ticket.
-  const [moving] = await connection.execute<(RowDataPacket & { id: string; category: Category; quantity: number })[]>(`
-    SELECT ch.id, ch.category, ch.quantity FROM checkout_hold_days AS chd
+  const [moving] = await connection.execute<(RowDataPacket & { id: string; category: Category; quantity: number; pass: string | null })[]>(`
+    SELECT ch.id, ch.category, ch.quantity, ch.pass FROM checkout_hold_days AS chd
     JOIN checkout_holds AS ch ON ch.id = chd.hold_id JOIN bookings AS b ON b.hold_id = ch.id
     WHERE chd.match_day_id = ? AND ${open} AND (ch.ticket_type = 'daily' OR NOT EXISTS (
       SELECT 1 FROM checkout_hold_days AS other JOIN match_days AS md ON md.id = other.match_day_id
@@ -118,7 +118,7 @@ export const cancelDay = (staffId: number, from: string, replacement: string | n
       FROM match_day_inventory AS i WHERE match_day_id = ?
     `, [target.id]);
     const short = inventory.flatMap(({ category, printed }) => {
-      const needed = printed + moving.reduce((sum, row) => sum + (row.category === category ? row.quantity : 0), 0);
+      const needed = printed + moving.reduce((sum, row) => sum + (row.category === category && !row.pass ? row.quantity : 0), 0);
       const missing = needed - Number(places.find((row) => row.category === category)?.free ?? 0);
       return needed && missing > 0 ? [`${missing} more ${category}`] : [];
     });

@@ -286,3 +286,6 @@
   .coupon-rows > .coupon-grid { grid-template-columns: 96px minmax(0, 1fr); border-bottom: 1px solid var(--line); padding-bottom: 8px; }
   .coupon-rows > .coupon-grid > input:last-child { grid-column: 2; }
 }
+.pass-kinds { display: grid; gap: 4px; }
+.admin-shell .pass-kinds .admin-check { align-items: flex-start; gap: 10px; padding: 8px 0; font-weight: 500; }
+.pass-kinds span strong { display: block; }

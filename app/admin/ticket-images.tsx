@@ -6,7 +6,7 @@ import '@fontsource/hanken-grotesk/800.css';
 import '@fontsource/passion-one/700.css';
 import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
-import { qrArea, ticketSize, ticketTexts, type TicketFont } from '../../src/ticket-design.ts';
+import { artwork, qrArea, ticketSize, ticketTexts, type TicketFont } from '../../src/ticket-design.ts';
 import type { TicketSet } from '../../src/tickets.ts';
 
 type Picture = { number: string; url: string };
@@ -57,7 +57,7 @@ function drawTicket(set: TicketSet, index: number, background: HTMLImageElement)
 
 async function drawTickets(set: TicketSet): Promise<Picture[]> {
   const background = new Image();
-  background.src = '/ticket-background.svg';
+  background.src = `/${artwork(set)}.svg`;
   // The canvas needs the fonts to be ready, or the text is drawn in a different one.
   await Promise.all([background.decode(), ...(Object.keys(fonts) as TicketFont[]).map((font) => document.fonts.load(fontOf(font, 20)))]);
   return set.tickets.map((_, index) => drawTicket(set, index, background));
