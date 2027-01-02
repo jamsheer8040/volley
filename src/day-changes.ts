@@ -8,7 +8,7 @@ export type DayCustomer = {
   reference: string; name: string; mobile: string; type: 'daily' | 'season'; category: Category; quantity: number;
   paid: boolean; date: string; told: boolean;
 };
-type Day = RowDataPacket & AdmissionDay & { id: number; gateOpen: string | null };
+type Day = RowDataPacket & AdmissionDay & { id: number; gateOpen: string | null; gateClose: string | null };
 type Result = { status: number; error?: string; date?: string; moved?: number };
 export type NewSchedule = { date: string; gateOpen: string | null; gateClose: string | null };
 

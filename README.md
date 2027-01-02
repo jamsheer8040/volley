@@ -174,6 +174,10 @@ an approval. "Try this ticket again" repeats the same request, which returns the
 saved approval instead of refusing the ticket. Gate opening and closing times are
 shown on tickets but do not block a scan. Staff decide at the gate.
 
+A match day runs from midnight to midnight at the venue, for scanning and for issuing. A ticket or pass issued at 11:59 PM
+still works that night, and one issued at 12:01 AM starts with the new day. A scan after midnight uses the entry of the new
+day. This replaces the closing-time cutoff in TRN-06 of the PRD.
+
 Each phone chooses which ticket types enter at its gate, and remembers them until staff press **Change**. A valid
 ticket of another type shows "Wrong gate" with the gate to send the person to. That scan is not saved as an entry,
 so the ticket still works at the right gate. Tick every type on a phone that checks all of them.
@@ -189,6 +193,10 @@ a long queue: the code, the first and last number really given, and the numbers 
 made-up number, because everyone with a ticket knows the code. When scanning works
 again, enter the ticked numbers under **Save entries from paper**, or those tickets still scan as unused. The lists hold
 customer details, so destroy them after the event.
+
+**Scanned tickets** in the admin counts the people let in at each gate on a match day, next to the tickets that came or can still come.
+Below it is everyone who came in, with the time and the login that scanned them, for Excel or print. A COMPLIMENTARY PASS counts at
+the gate it is for. Refused scans are not counted.
 
 **Bookings > Ticket list** has one line per ticket: number, buyer, mobile, coupon, secret code and agent. It can be searched, downloaded for
 Excel and printed as a master list with a box for each match day. It has full mobile numbers, so only admins can open it.

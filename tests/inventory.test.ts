@@ -31,12 +31,12 @@ test('active holds reduce the same capacity used by daily tickets and season pas
   assert.equal(seasonAvailability(season, days).Gallery.status, 'Sold Out');
 });
 
-test('holds expire in ten minutes or at the first covered day cutoff', () => {
+test('holds expire in ten minutes or when the first covered day ends', () => {
   const days: AdmissionDay[] = [
-    { date: '2027-01-02', gateClose: '21:00', status: 'PUBLISHED' },
-    { date: '2027-01-03', gateClose: null, status: 'PUBLISHED' },
+    { date: '2027-01-02', status: 'PUBLISHED' },
+    { date: '2027-01-03', status: 'PUBLISHED' },
   ];
   assert.equal(holdExpiration(days, new Date('2027-01-02T15:00:00Z'), 'Asia/Kolkata').toISOString(), '2027-01-02T15:10:00.000Z');
-  assert.equal(holdExpiration(days, new Date('2027-01-02T15:27:00Z'), 'Asia/Kolkata').toISOString(), '2027-01-02T15:30:00.000Z');
+  assert.equal(holdExpiration(days, new Date('2027-01-02T18:27:00Z'), 'Asia/Kolkata').toISOString(), '2027-01-02T18:30:00.000Z');
   assert.equal(holdExpiration(days.slice(1), new Date('2027-01-03T18:29:00Z'), 'Asia/Kolkata').toISOString(), '2027-01-03T18:30:00.000Z');
 });

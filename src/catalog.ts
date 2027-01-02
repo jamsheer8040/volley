@@ -26,7 +26,7 @@ export async function readCatalog(now = new Date()): Promise<Catalog | null> {
     `);
     if (!tournament) { await connection.commit(); return null; }
     const [days] = await connection.execute<DayRow[]>(`
-      SELECT id, local_date AS date, gate_close AS gateClose, status, schedule_note AS note, previous_date AS previousDate
+      SELECT id, local_date AS date, status, schedule_note AS note, previous_date AS previousDate
       FROM match_days WHERE tournament_id = ? AND status = 'PUBLISHED' ORDER BY local_date
     `, [tournament.id]);
     const [inventory] = await connection.execute<InventoryRow[]>(`

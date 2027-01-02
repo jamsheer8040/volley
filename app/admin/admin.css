@@ -227,7 +227,7 @@
 .tick-box { display: inline-grid; place-items: center; vertical-align: middle; width: 20px; height: 20px; border: 1.5px solid var(--text); border-radius: 4px; font-weight: 800; }
 .gate-sheet tbody th { font-size: 17px; font-weight: 800; }
 .print-only { display: none; }
-.master-list .plain { padding: 0; font: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.gate-sheet .plain { padding: 0; font: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .master-list th small { display: block; color: #922b27; font-size: 13px; }
 .master-list :is(td:nth-child(2), td:nth-child(6)) { min-width: 130px; white-space: normal; overflow-wrap: anywhere; }
 .gate-sheet:not(.master-list) td:nth-child(3) { min-width: 140px; white-space: normal; overflow-wrap: anywhere; }
@@ -248,16 +248,17 @@
   .gate-sheet :is(th, td) { padding: 6px 10px 6px 0; }
   .print-only { display: table-cell; }
   .master-list { page: wide; }
-  .master-list table { font-size: 12px; }
-  .master-list tbody th { font-size: 14px; }
-  .master-list :is(th, td) { padding: 4px 8px 4px 0; }
-  .master-list .plain { color: inherit; text-decoration: none; }
+  :is(.master-list, .scanned-list) table { font-size: 12px; }
+  :is(.master-list, .scanned-list) tbody th { font-size: 14px; }
+  :is(.master-list, .scanned-list) :is(th, td) { padding: 4px 8px 4px 0; }
+  .gate-sheet .plain { color: inherit; text-decoration: none; }
 }
 .admin-shell .admin-badge.is-good { background: #e9f7ef; color: #1d6843; }
 .agent-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 12px; margin: 0; }
 .agent-figures div { border-radius: 12px; background: var(--page); padding: 12px; }
 .agent-figures dt { color: var(--text-muted); font-size: 13px; }
 .agent-figures dd { margin: 4px 0 0; font-size: 20px; font-weight: 800; }
+.agent-figures small { color: var(--text-muted); font-size: 13px; font-weight: 500; }
 .agent-table small { display: block; margin-top: 3px; color: var(--text-muted); font-size: 13px; font-weight: 500; }
 .agent-table :is(th, td) { vertical-align: top; }
 .agent-table td > div + div { margin-top: 8px; }

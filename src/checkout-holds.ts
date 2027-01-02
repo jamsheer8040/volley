@@ -85,7 +85,7 @@ export async function placeHold(connection: PoolConnection, tournament: ActiveTo
   }
 
   const [days] = await connection.execute<MatchDay[]>(`
-    SELECT id, local_date AS date, gate_close AS gateClose, status
+    SELECT id, local_date AS date, status
     FROM match_days WHERE tournament_id = ? AND status = 'PUBLISHED' ORDER BY local_date
   `, [tournament.id]);
   const eligible = new Set(eligibleSeasonDates(days, now, tournament.timeZone));

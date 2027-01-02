@@ -116,7 +116,7 @@ export async function applyPayments(holdId: string, payments: readonly GatewayPa
 // The reservation ended before the payment arrived, so its places must still be free.
 export async function lateIssue(connection: PoolConnection, holdId: string, booking: LockedBooking, timeZone: string): Promise<Issue | null> {
   const [days] = await connection.execute<(RowDataPacket & AdmissionDay & { free: number })[]>(`
-    SELECT md.local_date AS date, md.gate_close AS gateClose, md.status,
+    SELECT md.local_date AS date, md.status,
       CAST(i.capacity AS SIGNED) - CAST(i.printed_reserved AS SIGNED) - CAST(${claimedQuantity('i.match_day_id', 'i.category')} AS SIGNED) AS free
     FROM checkout_hold_days AS chd JOIN match_days AS md ON md.id = chd.match_day_id
     JOIN match_day_inventory AS i ON i.match_day_id = md.id AND i.category = ?

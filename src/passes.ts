@@ -62,7 +62,7 @@ export const givePasses = async (staffId: number, { id, pass, gate, quantity, gu
     if (earlier) return earlier.pass ? { status: 200, reference: earlier.reference } : { status: 409, error: 'Refresh the page and try again.' };
 
     const [days] = await connection.execute<(RowDataPacket & AdmissionDay & { id: number })[]>(
-      "SELECT id, local_date AS date, gate_close AS gateClose, status FROM match_days WHERE tournament_id = ? AND status <> 'CANCELLED' ORDER BY local_date", [tournament.id]);
+      "SELECT id, local_date AS date, status FROM match_days WHERE tournament_id = ? AND status <> 'CANCELLED' ORDER BY local_date", [tournament.id]);
     if (days.some(({ status }) => status === 'DRAFT')) return { status: 409, error: 'Publish every match day in Tournament setup first.' };
     const open = new Set(eligibleSeasonDates(days, new Date(), tournament.timeZone)), covered = days.filter(({ date }) => open.has(date));
     if (!covered.length) return { status: 409, error: 'There is no match day left to give a pass for.' };

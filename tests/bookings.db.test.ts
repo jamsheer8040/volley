@@ -38,10 +38,12 @@ import { changeAgents, couponAgents, readAgents } from '../src/agents.ts';
 import { GET as agentsRoute, POST as agentsChange } from '../app/api/admin/agents/route.ts';
 import { gateList, gateListCsv, savePaperEntries } from '../src/gate-list.ts';
 import { GET as gateListRoute, POST as paperRoute } from '../app/api/admin/gate-list/route.ts';
+import { GET as scannedRoute } from '../app/api/admin/scanned/route.ts';
 import { gateSummary, scanTicket, setManualCode, type ScanRequest } from '../src/gate.ts';
 import { csvCell, exportBookings, findBookings, readOfficeBooking, resolvePayment, setTicketBlocked, ticketLink } from '../src/office.ts';
 import { createStaff, listStaff, updateStaff } from '../src/staff-accounts.ts';
 import { createSession, getStaff } from '../src/staff.ts';
+import { localDate } from '../src/schedule.ts';
 import { verifyPassword } from '../src/password.ts';
 import { GET as exportRoute } from '../app/api/admin/bookings/export/route.ts';
 import { POST as searchRoute } from '../app/api/admin/bookings/route.ts';
@@ -345,7 +347,7 @@ const season = (): [HoldRequest, GuestCheckout] => [{ id: randomUUID(), type: 's
 // The gate uses the server's clock, so the tests move that clock to the match day while they scan.
 let clocks = 0;
 async function onClock<T>(date: string, work: () => Promise<T>) {
-  if (!clocks++) mock.timers.enable({ apis: ['Date'], now: Date.parse(date + 'T06:00:00Z') });
+  if (!clocks++) mock.timers.enable({ apis: ['Date'], now: Date.parse(date.includes('T') ? date : date + 'T06:00:00Z') });
   try { return await work(); } finally { if (!--clocks) mock.timers.reset(); }
 }
 const scan = (value: string, { date = dates[0], ...over }: Partial<ScanRequest> & { date?: string } = {}) =>
@@ -1669,6 +1671,95 @@ test('the paper lists follow the same rules for passes', { skip }, async () => {
   assert.ok('pdf' in printed && printed.count === 3);
   assert.equal((await findBookings('2002', 'all')).bookings[0].pass, 'VIP');
 });
+
+test('a ticket or pass issued after the gate closed still works the same night', { skip }, async () => withDayChanges(async () => {
+  for (const table of ['agent_payments', 'agent_books', 'agents', 'agent_leaders']) await database().query('DELETE FROM ??', [table]);
+  // The first match day is today, and its gate closed already.
+  const today = localDate(new Date(), 'Asia/Kolkata'), open = [today, dates[1]];
+  await database().query("UPDATE match_days SET local_date = ?, previous_date = ?, gate_close = '00:00:00' WHERE id = 1", [today, dates[0]]);
+  for (const day of [1, 2]) await database().query("INSERT INTO match_day_inventory VALUES (?, 'Gallery', 6, 0, NULL, FALSE)", [day]);
+  try {
+    // The issuing page sends back the match days it was shown, so both sides must follow the same rule.
+    const expectedDates = (await readCatalog())!.days.map(({ date }) => date);
+    assert.deepEqual(expectedDates, open);
+    assert.ok('ok' in await changeAgents(1, { action: 'load', text: 'Lead,Seller,,1000,7,91,105' }));
+    const [book] = (await readAgents()).books;
+    const coupon = await sellFromCoupons(1, { id: randomUUID(), bookId: book.id, coupons: [91] },
+      guest({ policyVersion: 'staff-sale', expectedPricePaise: 100000, expectedDates }), received(100000));
+    assert.equal(coupon.status, 201, coupon.error);
+    const direct = await sell(1, { ...daily(), type: 'season', date: null }, received(80000), guest({ expectedPricePaise: 80000, expectedDates }));
+    for (const reference of [coupon.reference!, direct, (await givePass('ELITE')).reference, (await givePass('VIP')).reference]) {
+      const set = (await readTickets((await ticketLink(1, reference)).link!.split('/').pop()!))!;
+      assert.deepEqual(set.booking.dates, open);
+      assert.equal((await scan(set.tickets[0].qr, { date: today })).result, 'ALLOWED');
+    }
+  } finally {
+    await database().query("DELETE FROM match_day_inventory WHERE category <> 'VIP'");
+  }
+}));
+
+test('at the gate a match day ends at midnight in India', { skip }, async () => {
+  const [sold] = await issue(...season()), results = [];
+  // 11:59 PM on the first day, 12:01 AM on the second, and the evening of the second.
+  for (const date of [dates[0] + 'T18:29:00Z', dates[0] + 'T18:31:00Z', dates[1] + 'T12:00:00Z']) results.push((await scan(sold.qr, { date })).result);
+  assert.deepEqual([results, (await admissions()).map((row) => row.match_day_id).sort()], [['ALLOWED', 'ALLOWED', 'ALREADY_USED'], [1, 2]]);
+});
+
+test('the scanned list counts who was let in at each gate on one match day', { skip }, async () => withDayChanges(async () => {
+  const get = async (query = '', today = dates[0], staff = 1) => {
+    const headers = { cookie: 'courtside_staff=' + await createSession(staff) };
+    return await onClock(today, () => scannedRoute(new Request('http://localhost:3000/api' + query, { headers })));
+  };
+  const read = async (query?: string, today?: string) => {
+    const { date, counts, entries } = await (await get(query, today)).json();
+    return { date, entries, counts: counts.map(({ gate, entered, tickets }: any) => `${gate} ${entered}/${tickets}`).join(' ') };
+  };
+  const [used, idle, blocked] = await issue(daily(3), guest({ name: '=Cmd' }));
+  const [pass] = await issue(...season());
+  const { tickets: [elite] } = await givePass('ELITE'), { tickets: [walked, paper] } = await givePass('VIP', 2, { gate: 'Gallery' });
+  const before = await read();
+  assert.deepEqual([before.date, before.entries, before.counts], [dates[0], [], 'Gallery 0/2 Chair 0/1 VIP 0/4']);
+
+  // A refused scan is not an entry, and a ticket that is scanned again counts once.
+  assert.equal((await scan(walked.qr, { gate: ['Chair'] })).result, 'WRONG_GATE');
+  for (const ticket of [used, blocked, pass, elite, walked]) assert.equal((await scan(ticket.qr)).result, 'ALLOWED');
+  for (const ticket of [used, pass, elite, walked]) assert.equal((await scan(ticket.qr)).result, 'ALREADY_USED');
+  await onClock(dates[0], () => savePaperEntries(1, dates[0], [paper.serial]));
+  // Blocking a ticket later does not undo its entry.
+  await database().query("UPDATE tickets SET status = 'BLOCKED' WHERE serial = ?", [blocked.serial]);
+  const first = await read();
+  assert.equal(first.counts, 'Gallery 2/2 Chair 1/1 VIP 3/4');
+  assert.deepEqual(first.entries.map(({ label, gate, ticket, method, staff }: any) => [label, gate, ticket, method, staff]), [
+    [paper.label, 'Gallery', 'COMPLIMENTARY PASS', 'PAPER', 'a@example.test'], [walked.label, 'Gallery', 'COMPLIMENTARY PASS', 'QR', 'b@example.test'],
+    [elite.label, 'Chair', 'ELITE PASS', 'QR', 'b@example.test'], [pass.label, 'VIP', 'Season', 'QR', 'b@example.test'],
+    [blocked.label, 'VIP', 'Daily', 'QR', 'b@example.test'], [used.label, 'VIP', 'Daily', 'QR', 'b@example.test'],
+  ]);
+  assert.ok(!first.entries.some(({ label }: any) => label === idle.label));
+  // The scanner page shows the same total.
+  assert.equal((await onClock(dates[0], () => gateSummary(2)))!.entries, first.entries.length);
+
+  // On the next day only tickets that can still come are counted, and the first day stays as it was.
+  assert.equal((await read('', dates[1])).counts, 'Gallery 0/0 Chair 0/1 VIP 0/1');
+  assert.equal((await scan(pass.qr, { date: dates[1] })).result, 'ALLOWED');
+  assert.deepEqual([(await read('', dates[1])).counts, (await read('?date=' + dates[0], dates[1])).counts], ['Gallery 0/0 Chair 0/1 VIP 1/1', first.counts]);
+  // Without a match today it opens the last match day before today, or the first one before the event.
+  assert.deepEqual([(await read('', '2099-02-01')).date, (await read('', '2098-12-01')).date], [dates[1], dates[0]]);
+
+  assert.deepEqual([(await get('', dates[0], 2)).status, (await get('', dates[0], await issuerAccount())).status, (await get('?date=x')).status, (await get('?date=2099-01-04')).status], [403, 403, 400, 400]);
+  assert.equal((await scannedRoute(new Request('http://localhost:3000/api'))).status, 401);
+  // Only a download leaves a record, because people press Refresh all evening.
+  const records = async () => (await history()).filter(({ action }) => action === 'scanned_list_downloaded').length;
+  assert.equal(await records(), 0);
+  const file = await get('?date=' + dates[0] + '&csv'), lines = (await file.text()).trim().split('\r\n');
+  assert.deepEqual([file.headers.get('content-disposition'), lines.length, await records()], ['attachment; filename="scanned-2099-01-02.csv"', 7, 1]);
+  assert.match(lines[1], new RegExp(`^"${paper.label}","Guest of honour","Gallery","COMPLIMENTARY PASS","\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d","Paper list","a@example.test"$`));
+  assert.ok(lines[6].startsWith(`"${used.label}","'=Cmd","VIP","Daily",`) && lines[6].includes('"QR code"'));
+
+  // After rain, entries that no longer count are gone from the list as well.
+  assert.equal((await moveDay(1, dates[0], at('2099-01-09'), 'Rain', true)).status, 200);
+  const moved = await read('?date=2099-01-09');
+  assert.deepEqual([moved.entries, moved.counts], [[], 'Gallery 0/2 Chair 0/1 VIP 0/3']);
+}));
 
 test('a pass says what it is, and never shows a price', { skip }, async () => {
   const drawn = (set: Awaited<ReturnType<typeof givePass>>['set']) => ticketTexts(set, 0, { width: (value: string, _: unknown, size: number) => value.length * size * 0.5, readable: (text: string) => text }).map(({ value }) => value).join(' ');

@@ -1,6 +1,5 @@
 export type AdmissionDay = {
   date: string;
-  gateClose: string | null;
   status: 'DRAFT' | 'PUBLISHED' | 'CANCELLED';
 };
 
@@ -24,18 +23,11 @@ export function isTimeZone(value: unknown): value is string {
   }
 }
 
-export function eligibleSeasonDates(days: readonly AdmissionDay[], confirmedAt: Date, timeZone: string) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en', {
-    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  }).formatToParts(confirmedAt).map(({ type, value }) => [type, value]));
-  const today = `${parts.year}-${parts.month}-${parts.day}`;
-  const time = `${parts.hour}:${parts.minute}:${parts.second}`;
-  return days.filter((day) => {
-    const closingTime = day.gateClose?.length === 5 ? day.gateClose + ':00' : day.gateClose;
-    return day.status === 'PUBLISHED' &&
-      (day.date > today || (day.date === today && (!closingTime || time < closingTime)));
-  }).map((day) => day.date).sort();
+// A match day counts until midnight at the venue, the same as at the gate. The gate closing time is only shown to people,
+// because staff still issue tickets and let people in after it.
+export function eligibleSeasonDates(days: readonly AdmissionDay[], at: Date, timeZone: string) {
+  const today = localDate(at, timeZone);
+  return days.filter((day) => day.status === 'PUBLISHED' && day.date >= today).map((day) => day.date).sort();
 }
 
 const shortDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });

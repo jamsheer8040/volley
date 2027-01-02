@@ -15,16 +15,14 @@ test('validates real dates, clock times and tournament time zones', () => {
   assert.equal(isTimeZone('Invalid/Zone'), false);
 });
 
-test('includes today until the cutoff in tournament local time and excludes cancelled dates', () => {
+test('counts today until midnight in tournament local time and excludes cancelled dates', () => {
   const days: AdmissionDay[] = [
-    { date: '2026-12-12', gateClose: '21:00', status: 'PUBLISHED' },
-    { date: '2026-12-13', gateClose: null, status: 'PUBLISHED' },
-    { date: '2026-12-14', gateClose: null, status: 'CANCELLED' },
+    { date: '2026-12-12', status: 'PUBLISHED' },
+    { date: '2026-12-13', status: 'PUBLISHED' },
+    { date: '2026-12-14', status: 'CANCELLED' },
   ];
-  assert.deepEqual(eligibleSeasonDates(days, new Date('2026-12-12T15:29:59Z'), 'Asia/Kolkata'), [
-    '2026-12-12', '2026-12-13',
-  ]);
-  assert.deepEqual(eligibleSeasonDates(days, new Date('2026-12-12T15:30:00Z'), 'Asia/Kolkata'), ['2026-12-13']);
+  assert.deepEqual(eligibleSeasonDates(days, new Date('2026-12-12T18:29:59.999Z'), 'Asia/Kolkata'), ['2026-12-12', '2026-12-13']);
+  assert.deepEqual(eligibleSeasonDates(days, new Date('2026-12-12T18:30:00Z'), 'Asia/Kolkata'), ['2026-12-13']);
   assert.deepEqual(eligibleSeasonDates(days, new Date('2026-12-13T18:30:00Z'), 'Asia/Kolkata'), []);
 });
 
